@@ -100,11 +100,11 @@ export async function getCardByName(
 // Scryfall batch (successful or not) — it monotonically increases toward
 // `total`. Called at least once with the initial cache sweep so the UI
 // can show a nonzero starting state.
-export type ResolveProgress = (loaded: number, total: number) => void;
+export type OnResolveProgress = (loaded: number, total: number) => void;
 
 export async function resolveIdentifiers(
   identifiers: ScryfallIdentifier[],
-  opts: { onProgress?: ResolveProgress } = {},
+  opts: { onProgress?: OnResolveProgress } = {},
 ): Promise<{ data: ScryfallCard[]; notFound: ScryfallIdentifier[] }> {
   const results: ScryfallCard[] = [];
   const notFound: ScryfallIdentifier[] = [];
@@ -228,7 +228,7 @@ export async function fetchCommanderCatalog(): Promise<ScryfallCard[]> {
   let pages = 0;
   while (url) {
     try {
-      const resp = await fetchWithRetry<ScryfallSearchResponse>(url, {
+      const resp: ScryfallSearchResponse = await fetchWithRetry<ScryfallSearchResponse>(url, {
         retry: 1,
         retryDelay: 300,
       });

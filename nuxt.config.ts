@@ -1,8 +1,11 @@
+import tailwindcss from "@tailwindcss/vite";
+
 export default defineNuxtConfig({
   compatibilityDate: "2025-01-01",
   devtools: { enabled: true },
-  modules: ["@nuxtjs/tailwindcss", "@pinia/nuxt", "@vite-pwa/nuxt"],
+  modules: ["@pinia/nuxt", "@vite-pwa/nuxt"],
   css: ["~/assets/css/tailwind.css"],
+  vite: { plugins: [tailwindcss()] },
   typescript: { strict: true },
   // Service worker via @vite-pwa/nuxt (Workbox under the hood). Disabled in
   // dev so HMR keeps working; takes effect in `npm run preview` and
@@ -21,7 +24,7 @@ export default defineNuxtConfig({
     // We ship our own manifest at public/manifest.webmanifest (already
     // linked in app.head.link). Tell the module not to inject another one.
     manifest: false,
-    workbox: {
+    generateSW: {
       // Precache the build output. Excluding maps to keep the precache
       // lean — they're devtools-only and re-fetchable.
       globPatterns: ["**/*.{js,css,html,ico,png,svg,webmanifest}"],

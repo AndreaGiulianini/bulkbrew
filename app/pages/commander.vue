@@ -149,7 +149,7 @@ async function pick(c: CommanderCandidate) {
       type="search"
       placeholder="Search..."
       aria-label="Search commanders"
-      class="w-full max-w-md px-3 py-2 rounded bg-neutral-900 border border-neutral-700 focus:outline-none focus:border-emerald-500"
+      class="w-full max-w-md px-3 py-2 rounded-sm bg-neutral-900 border border-neutral-700 focus:outline-hidden focus:border-emerald-500"
     />
 
     <div class="flex items-center gap-3 text-sm text-neutral-400 flex-wrap">
@@ -199,7 +199,7 @@ async function pick(c: CommanderCandidate) {
         <CardImage :name="c.name" :scryfall-id="c.scryfallId" size="normal" hover-preview />
         <span
           v-if="rankFor(c.scryfallId) !== null"
-          class="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-amber-300 text-[10px] font-semibold tabular-nums shadow ring-1 ring-black/40"
+          class="absolute top-1 right-1 px-1.5 py-0.5 rounded-sm bg-black/80 text-amber-300 text-[10px] font-semibold tabular-nums shadow-sm ring-1 ring-black/40"
           title="EDHREC commander rank"
         >
           #{{ rankFor(c.scryfallId)?.toLocaleString() }}

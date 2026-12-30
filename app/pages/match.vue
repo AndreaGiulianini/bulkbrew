@@ -234,7 +234,7 @@ async function pickResult(r: CommanderMatchResult) {
 
     <div v-if="analyzing" class="w-full h-1 bg-neutral-800 rounded-full overflow-hidden">
       <div
-        class="h-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-[width] duration-500 ease-out"
+        class="h-full bg-linear-to-r from-emerald-500 to-emerald-300 transition-[width] duration-500 ease-out"
         :style="{ width: `${progressPct}%` }"
       />
     </div>
@@ -243,7 +243,7 @@ async function pickResult(r: CommanderMatchResult) {
     <div v-if="pickError" class="text-rose-400 text-sm">{{ pickError }}</div>
     <div
       v-if="stoppedEarly"
-      class="text-amber-300 text-xs bg-amber-950/40 ring-1 ring-amber-700/40 rounded px-3 py-2"
+      class="text-amber-300 text-xs bg-amber-950/40 ring-1 ring-amber-700/40 rounded-sm px-3 py-2"
     >
       Stopped early — EDHREC seems to be rate-limiting or down. Showing the
       partial result. Try again in a minute.
@@ -268,13 +268,13 @@ async function pickResult(r: CommanderMatchResult) {
           hover-preview
         />
         <span
-          class="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-black/85 text-amber-300 text-[10px] font-semibold tabular-nums shadow ring-1 ring-black/40"
+          class="absolute top-1 right-1 px-1.5 py-0.5 rounded-sm bg-black/85 text-amber-300 text-[10px] font-semibold tabular-nums shadow-sm ring-1 ring-black/40"
           title="Rank in your buildability list"
         >
           #{{ i + 1 }}
         </span>
         <span
-          class="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide ring-1 shadow"
+          class="absolute top-1 left-1 px-1.5 py-0.5 rounded-sm text-[10px] font-semibold tracking-wide ring-1 shadow-sm"
           :class="
             r.owned
               ? 'bg-emerald-950/85 text-emerald-200 ring-emerald-700/60'

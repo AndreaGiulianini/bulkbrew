@@ -6,7 +6,7 @@ node_modules/
 .output/
 .nitro/
 .vercel/
-dist/
+dist
 
 # Runtime data
 .cache/

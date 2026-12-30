@@ -44,7 +44,7 @@ function scryfallUrl(card: (typeof collection.cards)[number]): string {
         type="search"
         placeholder="Search cards..."
         aria-label="Search your collection"
-        class="w-full max-w-md px-3 py-2 rounded bg-neutral-900 border border-neutral-700 focus:outline-none focus:border-emerald-500"
+        class="w-full max-w-md px-3 py-2 rounded-sm bg-neutral-900 border border-neutral-700 focus:outline-hidden focus:border-emerald-500"
       />
       <div class="text-xs text-neutral-500">
         Showing {{ filtered.length }}{{
@@ -62,7 +62,7 @@ function scryfallUrl(card: (typeof collection.cards)[number]): string {
           target="_blank"
           rel="noopener noreferrer"
           :title="`${c.name} — view on Scryfall`"
-          class="relative block rounded-lg overflow-hidden ring-1 ring-neutral-800 hover:ring-emerald-500 focus:ring-emerald-500 focus:outline-none transition-shadow"
+          class="relative block rounded-lg overflow-hidden ring-1 ring-neutral-800 hover:ring-emerald-500 focus:ring-emerald-500 focus:outline-hidden transition-shadow"
         >
           <CardImage
             :name="c.name"
@@ -72,11 +72,11 @@ function scryfallUrl(card: (typeof collection.cards)[number]): string {
           />
           <span
             v-if="c.quantity > 1"
-            class="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-emerald-300 text-[10px] font-semibold tabular-nums shadow ring-1 ring-black/40"
+            class="absolute top-1 right-1 px-1.5 py-0.5 rounded-sm bg-black/80 text-emerald-300 text-[10px] font-semibold tabular-nums shadow-sm ring-1 ring-black/40"
           >×{{ c.quantity }}</span>
           <span
             v-if="c.copies[0]?.setCode"
-            class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/70 text-neutral-300 text-[10px] uppercase tracking-wider shadow ring-1 ring-black/40"
+            class="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-sm bg-black/70 text-neutral-300 text-[10px] uppercase tracking-wider shadow-sm ring-1 ring-black/40"
           >{{ c.copies[0].setCode }}</span>
         </a>
       </div>

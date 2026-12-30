@@ -67,7 +67,7 @@ are flagged as missing so you know exactly what to buy.
 - **[Nuxt 4](https://nuxt.com)** + **Vue 3** with `<script setup>` and
   TypeScript strict mode throughout
 - **[Pinia](https://pinia.vuejs.org)** for state
-- **[Tailwind CSS](https://tailwindcss.com)** with a custom muted-teal /
+- **[Tailwind CSS 4](https://tailwindcss.com)** with a custom muted-teal /
   tangerine / shadow-grey palette
 - **[Cinzel](https://fonts.google.com/specimen/Cinzel)** (Google Fonts) for
   the wordmark
@@ -91,7 +91,7 @@ cache layers all live in your browser.
 
 ## Quick start
 
-Requirements: Node ≥ 20, `npm`.
+Requirements: Node 22 (≥ 22.22.3), 24 (≥ 24.15) or 26+, and `npm`.
 
 ```bash
 npm install

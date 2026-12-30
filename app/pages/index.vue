@@ -83,7 +83,7 @@ async function importCollection() {
 <template>
   <div class="space-y-6">
     <!-- Hero -->
-    <section class="rounded-xl bg-gradient-to-br from-emerald-950/40 via-neutral-900 to-amber-950/30 border border-neutral-800 p-5 sm:p-7 relative">
+    <section class="rounded-xl bg-linear-to-br from-emerald-950/40 via-neutral-900 to-amber-950/30 border border-neutral-800 p-5 sm:p-7 relative">
       <a
         href="https://github.com/AndreaGiulianini/bulkbrew"
         target="_blank"
@@ -166,7 +166,7 @@ async function importCollection() {
       <div class="flex flex-wrap items-center gap-2 mb-2">
         <button
           type="button"
-          class="px-3 py-1.5 text-sm rounded bg-neutral-800 hover:bg-neutral-700 text-neutral-200 inline-flex items-center gap-1.5"
+          class="px-3 py-1.5 text-sm rounded-sm bg-neutral-800 hover:bg-neutral-700 text-neutral-200 inline-flex items-center gap-1.5"
           @click="pickFile"
         >
           📄 Choose file
@@ -190,13 +190,13 @@ async function importCollection() {
 1 Atraxa, Praetors' Voice
 …"
         aria-label="Collection list"
-        class="w-full px-3 py-2 rounded bg-neutral-950 border border-neutral-700 focus:outline-none focus:border-emerald-500 font-mono text-xs resize-y"
+        class="w-full px-3 py-2 rounded-sm bg-neutral-950 border border-neutral-700 focus:outline-hidden focus:border-emerald-500 font-mono text-xs resize-y"
       />
       <div class="flex items-center gap-3 flex-wrap mt-2">
         <button
           type="button"
           :disabled="importing"
-          class="inline-flex items-center px-4 py-2 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium"
+          class="inline-flex items-center px-4 py-2 rounded-sm bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium"
           @click="importCollection"
         >
           {{ importing ? "Importing…" : "Import collection" }}
@@ -206,12 +206,12 @@ async function importCollection() {
       </div>
       <div
         v-if="importNotFound.length"
-        class="mt-3 rounded border border-amber-500/40 bg-amber-950/30 p-3 text-xs"
+        class="mt-3 rounded-sm border border-amber-500/40 bg-amber-950/30 p-3 text-xs"
       >
         <div class="text-amber-300 font-semibold mb-1">
           ⚠ {{ importNotFound.length }} card{{ importNotFound.length === 1 ? "" : "s" }} couldn't be matched on Scryfall and were skipped:
         </div>
-        <div class="text-neutral-300 break-words">
+        <div class="text-neutral-300 wrap-break-word">
           {{ importNotFound.slice(0, 15).join(", ") }}{{ importNotFound.length > 15 ? `, … (+${importNotFound.length - 15} more)` : "" }}
         </div>
         <div class="text-neutral-500 mt-1">
@@ -248,14 +248,14 @@ async function importCollection() {
       <NuxtLink
         v-if="collection.count"
         to="/commander"
-        class="inline-flex items-center px-4 py-2 rounded font-medium text-white bg-emerald-600 hover:bg-emerald-500"
+        class="inline-flex items-center px-4 py-2 rounded-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500"
       >
         + New deck from commander →
       </NuxtLink>
       <span
         v-else
         aria-disabled="true"
-        class="inline-flex items-center px-4 py-2 rounded font-medium text-neutral-400 bg-neutral-800 cursor-not-allowed select-none"
+        class="inline-flex items-center px-4 py-2 rounded-sm font-medium text-neutral-400 bg-neutral-800 cursor-not-allowed select-none"
         title="Import your collection first"
       >
         + New deck from commander →
@@ -271,7 +271,7 @@ async function importCollection() {
       <div v-if="!sessions.sessions.length && !sessions.error" class="text-neutral-500 text-sm">
         No saved sessions yet.
       </div>
-      <ul v-else class="divide-y divide-neutral-800 border border-neutral-800 rounded">
+      <ul v-else class="divide-y divide-neutral-800 border border-neutral-800 rounded-sm">
         <li
           v-for="s in sessions.sessions"
           :key="s.id"

@@ -4,25 +4,26 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/run-nuxt.mjs dev",
-    "build": "node scripts/run-nuxt.mjs build",
-    "preview": "node scripts/run-nuxt.mjs preview",
+    "dev": "nuxt dev",
+    "build": "nuxt build",
+    "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "format": "biome format --write ."
   },
   "dependencies": {
-    "@nuxtjs/tailwindcss": "^6.14.0",
-    "@pinia/nuxt": "^0.11.3",
-    "nuxt": "^4.4.2",
-    "papaparse": "^5.5.3",
-    "pinia": "^3.0.4",
-    "vue": "^3.5.33"
+    "@pinia/nuxt": "^1.0.4",
+    "@tailwindcss/vite": "^4.3.5",
+    "nuxt": "^4.7.1",
+    "papaparse": "^5.7.2",
+    "pinia": "^4.1.1",
+    "tailwindcss": "^4.3.5",
+    "vue": "^3.5.48"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.4.12",
-    "@types/papaparse": "^5.5.2",
-    "@vite-pwa/nuxt": "^1.1.1"
+    "@biomejs/biome": "^2.6.12",
+    "@types/papaparse": "^5.5.3",
+    "@vite-pwa/nuxt": "^2.0.5"
   }
 }
