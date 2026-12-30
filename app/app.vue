@@ -1,3 +1,13 @@
+<script setup lang="ts">
+import { onMounted } from "vue";
+
+// Frees the space taken by the first version of the image cache, which browsers
+// count as about 7 MB per card (see CardImage.vue). Safe to remove after 2027.
+onMounted(() => {
+  if ("caches" in window) void caches.delete("scryfall-images");
+});
+</script>
+
 <template>
   <div class="min-h-screen">
     <header class="border-b border-neutral-800 bg-neutral-950">
