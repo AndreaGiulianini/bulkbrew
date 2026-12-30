@@ -130,11 +130,11 @@ const COLOR_BUCKET_SLUGS = [
   "jeskai",
   "sultai",
   // 4-color
-  "glint",
-  "ink",
-  "dune",
-  "witch",
-  "yore",
+  "glint-eye",
+  "ink-treader",
+  "dune-brood",
+  "witch-maw",
+  "yore-tiller",
 ] as const;
 
 // Top-N commanders by inclusion across EDHREC's 32 per-color-identity top

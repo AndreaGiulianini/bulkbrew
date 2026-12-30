@@ -26,7 +26,7 @@ async function dismiss() {
         v-if="pwa?.needRefresh"
         role="status"
         aria-live="polite"
-        class="fixed bottom-4 left-1/2 -translate-x-1/2 z-[300] flex items-center gap-3 px-4 py-2.5 rounded-lg bg-neutral-900 ring-1 ring-emerald-700/60 shadow-2xl text-sm"
+        class="fixed bottom-4 left-1/2 -translate-x-1/2 z-300 flex items-center gap-3 px-4 py-2.5 rounded-lg bg-neutral-900 ring-1 ring-emerald-700/60 shadow-2xl text-sm"
       >
         <span class="text-emerald-400" aria-hidden="true">⟳</span>
         <span class="text-neutral-200">New version available.</span>

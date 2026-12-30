@@ -36,7 +36,7 @@ const progress = computed(() => {
     >
       <div
         v-if="show"
-        class="fixed inset-0 z-[200] bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center p-6"
+        class="fixed inset-0 z-200 bg-black/80 backdrop-blur-xs flex flex-col items-center justify-center p-6"
       >
         <div class="relative">
           <div class="absolute inset-[-18px] rounded-2xl border-4 border-emerald-500/30 border-t-emerald-400 animate-spin-slow" />
@@ -74,7 +74,7 @@ const progress = computed(() => {
 
         <div class="mt-4 w-72 h-1 rounded-full bg-neutral-800 overflow-hidden">
           <div
-            class="h-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-[width] duration-500 ease-out"
+            class="h-full bg-linear-to-r from-emerald-500 to-emerald-300 transition-[width] duration-500 ease-out"
             :style="{ width: `${progress}%` }"
           />
         </div>
@@ -83,7 +83,7 @@ const progress = computed(() => {
           <div
             v-for="(s, i) in stages"
             :key="s.key"
-            class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded"
+            class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-sm"
             :class="
               i < activeIndex
                 ? 'bg-emerald-900/60 text-emerald-300'

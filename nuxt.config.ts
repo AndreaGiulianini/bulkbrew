@@ -1,8 +1,11 @@
+import tailwindcss from "@tailwindcss/vite";
+
 export default defineNuxtConfig({
   compatibilityDate: "2025-01-01",
   devtools: { enabled: true },
-  modules: ["@nuxtjs/tailwindcss", "@pinia/nuxt", "@vite-pwa/nuxt"],
+  modules: ["@pinia/nuxt", "@vite-pwa/nuxt"],
   css: ["~/assets/css/tailwind.css"],
+  vite: { plugins: [tailwindcss()] },
   typescript: { strict: true },
   // Service worker via @vite-pwa/nuxt (Workbox under the hood). Disabled in
   // dev so HMR keeps working; takes effect in `npm run preview` and
@@ -21,11 +24,13 @@ export default defineNuxtConfig({
     // We ship our own manifest at public/manifest.webmanifest (already
     // linked in app.head.link). Tell the module not to inject another one.
     manifest: false,
-    workbox: {
+    generateSW: {
       // Precache the build output. Excluding maps to keep the precache
-      // lean — they're devtools-only and re-fetchable.
+      // lean — they're devtools-only and re-fetchable. 200.html and 404.html
+      // must stay out: Vercel answers 404 on their clean URLs (/200, /404), and
+      // one failed precache request stops the service worker from installing.
       globPatterns: ["**/*.{js,css,html,ico,png,svg,webmanifest}"],
-      globIgnores: ["**/node_modules/**", "**/sw.js", "**/workbox-*.js"],
+      globIgnores: ["**/node_modules/**", "**/sw.js", "**/workbox-*.js", "200.html", "404.html"],
       // SPA fallback so navigations to any route serve the cached shell.
       navigateFallback: "/",
       navigateFallbackDenylist: [/^\/api\//],

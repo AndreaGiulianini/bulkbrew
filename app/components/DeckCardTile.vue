@@ -40,7 +40,7 @@ const sourceBadge = computed(() => {
 
 <template>
   <div
-    class="relative group rounded overflow-hidden border-2 transition-colors"
+    class="relative group rounded-sm overflow-hidden border-2 transition-colors"
     :class="fromCollection ? 'border-emerald-700/60' : 'border-rose-700/60'"
     @mouseenter="hovered = true"
     @mouseleave="hovered = false"
@@ -48,7 +48,7 @@ const sourceBadge = computed(() => {
     <CardImage :name="name" :scryfall-id="scryfallId" size="small" hover-preview />
     <div
       v-if="quantity && quantity > 1"
-      class="absolute top-1 left-1 bg-black/80 text-amber-300 text-xs font-bold px-1.5 py-0.5 rounded"
+      class="absolute top-1 left-1 bg-black/80 text-amber-300 text-xs font-bold px-1.5 py-0.5 rounded-sm"
     >
       ×{{ quantity }}
     </div>
@@ -56,14 +56,14 @@ const sourceBadge = computed(() => {
       v-if="sourceBadge"
       :title="sourceBadge.title"
       :aria-label="sourceBadge.title"
-      class="absolute bottom-1 left-1 w-5 h-5 rounded-full text-[11px] leading-none font-bold inline-flex items-center justify-center shadow ring-1 ring-black/40"
+      class="absolute bottom-1 left-1 w-5 h-5 rounded-full text-[11px] leading-none font-bold inline-flex items-center justify-center shadow-sm ring-1 ring-black/40"
       :class="sourceBadge.classes"
     >
       {{ sourceBadge.label }}
     </div>
     <button
       v-if="removable && hovered"
-      class="absolute top-1 right-1 bg-rose-600 hover:bg-rose-500 text-white w-6 h-6 rounded-full text-sm font-bold flex items-center justify-center shadow"
+      class="absolute top-1 right-1 bg-rose-600 hover:bg-rose-500 text-white w-6 h-6 rounded-full text-sm font-bold flex items-center justify-center shadow-sm"
       @click="emit('remove')"
     >
       ×

@@ -28,21 +28,21 @@ const ROLE_LABELS: Array<{ key: keyof typeof ROLE_TARGETS; label: string }> = [
   <div class="space-y-3 text-xs">
     <!-- Type counts -->
     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-      <div class="px-2 py-1 rounded bg-neutral-800">
+      <div class="px-2 py-1 rounded-sm bg-neutral-800">
         <div class="text-neutral-500 text-[10px] uppercase">Creatures</div>
         <div class="font-semibold">{{ stats.creatures }}</div>
       </div>
-      <div class="px-2 py-1 rounded bg-neutral-800">
+      <div class="px-2 py-1 rounded-sm bg-neutral-800">
         <div class="text-neutral-500 text-[10px] uppercase">Lands</div>
         <div class="font-semibold" :class="stats.lands < 35 ? 'text-amber-400' : 'text-emerald-400'">
           {{ stats.lands }}
         </div>
       </div>
-      <div class="px-2 py-1 rounded bg-neutral-800">
+      <div class="px-2 py-1 rounded-sm bg-neutral-800">
         <div class="text-neutral-500 text-[10px] uppercase">Spells</div>
         <div class="font-semibold">{{ stats.instants + stats.sorceries }}</div>
       </div>
-      <div class="px-2 py-1 rounded bg-neutral-800">
+      <div class="px-2 py-1 rounded-sm bg-neutral-800">
         <div class="text-neutral-500 text-[10px] uppercase">Avg CMC</div>
         <div class="font-semibold tabular-nums">{{ stats.avgCmc.toFixed(1) }}</div>
       </div>
@@ -64,7 +64,7 @@ const ROLE_LABELS: Array<{ key: keyof typeof ROLE_TARGETS; label: string }> = [
         <span
           v-for="r in ROLE_LABELS"
           :key="r.key"
-          class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-neutral-800"
+          class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-neutral-800"
           :title="`Target: ${ROLE_TARGETS[r.key]}`"
         >
           <span class="text-neutral-500">{{ r.label }}</span>
@@ -102,7 +102,7 @@ const ROLE_LABELS: Array<{ key: keyof typeof ROLE_TARGETS; label: string }> = [
     <!-- Color pips -->
     <div v-if="totalPips > 0">
       <div class="text-neutral-500 text-[10px] uppercase mb-1">Color identity sources</div>
-      <div class="flex h-2 rounded overflow-hidden bg-neutral-800">
+      <div class="flex h-2 rounded-sm overflow-hidden bg-neutral-800">
         <div
           v-for="color in ['W', 'U', 'B', 'R', 'G', 'C'] as const"
           :key="color"

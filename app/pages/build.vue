@@ -196,7 +196,7 @@ function clearDeck() {
   <div v-if="!deck.session" class="text-neutral-400">No active session.</div>
   <div v-else class="space-y-4">
     <!-- Commander + stats + actions bar -->
-    <div class="relative bg-gradient-to-br from-neutral-900 via-neutral-900 to-neutral-950 border border-neutral-800 rounded-xl p-3 md:p-5 flex flex-col md:flex-row gap-4 md:gap-5 overflow-hidden">
+    <div class="relative bg-linear-to-br from-neutral-900 via-neutral-900 to-neutral-950 border border-neutral-800 rounded-xl p-3 md:p-5 flex flex-col md:flex-row gap-4 md:gap-5 overflow-hidden">
       <!-- Color-identity glow backdrop -->
       <div
         class="pointer-events-none absolute -top-20 -left-20 w-64 h-64 rounded-full opacity-20 blur-3xl"
@@ -221,7 +221,7 @@ function clearDeck() {
             />
             <span
               v-if="!commanderOwned"
-              class="absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded bg-rose-950/85 text-rose-200 text-[9px] md:text-[10px] font-semibold tracking-wide text-center ring-1 ring-rose-700/60 shadow"
+              class="absolute bottom-1 left-1 right-1 px-1.5 py-0.5 rounded-sm bg-rose-950/85 text-rose-200 text-[9px] md:text-[10px] font-semibold tracking-wide text-center ring-1 ring-rose-700/60 shadow-sm"
               title="This commander isn't in your collection — buy or borrow it to play this deck"
             >
               Not in collection
@@ -235,7 +235,7 @@ function clearDeck() {
             <input
               :value="deck.session.name"
               aria-label="Deck name"
-              class="bg-transparent border-b border-transparent hover:border-neutral-700 focus:border-emerald-500 outline-none text-lg md:text-xl font-bold w-full"
+              class="bg-transparent border-b border-transparent hover:border-neutral-700 focus:border-emerald-500 outline-hidden text-lg md:text-xl font-bold w-full"
               @input="deck.renameSession(($event.target as HTMLInputElement).value)"
             />
             <div class="flex items-center gap-2 flex-wrap">
@@ -245,11 +245,11 @@ function clearDeck() {
                   v-for="color in deck.session.colorIdentity"
                   :key="color"
                   :class="`mana-${color}`"
-                  class="w-5 h-5 rounded-full inline-flex items-center justify-center text-xs font-bold shadow-sm"
+                  class="w-5 h-5 rounded-full inline-flex items-center justify-center text-xs font-bold shadow-xs"
                 >{{ color }}</span>
                 <span
                   v-if="!deck.session.colorIdentity.length"
-                  class="mana-C w-5 h-5 rounded-full inline-flex items-center justify-center text-xs font-bold shadow-sm"
+                  class="mana-C w-5 h-5 rounded-full inline-flex items-center justify-center text-xs font-bold shadow-xs"
                 >C</span>
               </div>
             </div>
@@ -258,9 +258,9 @@ function clearDeck() {
             </div>
           </div>
 
-          <div v-if="actionError" class="text-rose-400 text-xs bg-rose-950/40 rounded border border-rose-900/60 px-2.5 py-1.5 flex items-start gap-2">
+          <div v-if="actionError" class="text-rose-400 text-xs bg-rose-950/40 rounded-sm border border-rose-900/60 px-2.5 py-1.5 flex items-start gap-2">
             <span aria-hidden="true">⚠</span>
-            <span class="flex-1 min-w-0 break-words">{{ actionError }}</span>
+            <span class="flex-1 min-w-0 wrap-break-word">{{ actionError }}</span>
             <button class="text-rose-300 hover:text-white shrink-0" aria-label="Dismiss error" @click="actionError = null">×</button>
           </div>
           <div class="flex flex-wrap items-center gap-2">
@@ -391,7 +391,7 @@ function clearDeck() {
     </div>
 
     <!-- Build rules (always visible) -->
-    <section class="rounded-xl bg-gradient-to-br from-neutral-900 to-neutral-950 border border-neutral-800 overflow-hidden">
+    <section class="rounded-xl bg-linear-to-br from-neutral-900 to-neutral-950 border border-neutral-800 overflow-hidden">
       <header class="flex items-center justify-between px-4 py-2.5 border-b border-neutral-800/80 bg-black/30">
         <div class="flex items-center gap-2">
           <span class="text-emerald-400 text-base">⚙</span>
@@ -580,16 +580,16 @@ function clearDeck() {
       <!-- Legend: explains the border colors + corner badges on each deck tile -->
       <div
         v-else
-        class="bg-neutral-900 border border-neutral-800 rounded p-3 text-xs space-y-1.5"
+        class="bg-neutral-900 border border-neutral-800 rounded-sm p-3 text-xs space-y-1.5"
       >
         <div class="text-neutral-500 uppercase tracking-wider text-[10px]">Legend</div>
         <div class="flex flex-wrap gap-x-4 gap-y-2 text-neutral-300 items-center">
           <span class="flex items-center gap-1.5">
-            <span class="w-3 h-3 rounded border-2 border-emerald-700/60 inline-block" />
+            <span class="w-3 h-3 rounded-sm border-2 border-emerald-700/60 inline-block" />
             Owned
           </span>
           <span class="flex items-center gap-1.5">
-            <span class="w-3 h-3 rounded border-2 border-rose-700/60 inline-block" />
+            <span class="w-3 h-3 rounded-sm border-2 border-rose-700/60 inline-block" />
             Missing (to buy)
           </span>
           <span class="flex items-center gap-1.5">
@@ -605,7 +605,7 @@ function clearDeck() {
             Filler
           </span>
           <span class="flex items-center gap-1.5">
-            <span class="bg-black/80 text-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded tabular-nums">
+            <span class="bg-black/80 text-amber-300 text-[10px] font-bold px-1.5 py-0.5 rounded-sm tabular-nums">
               ×2
             </span>
             Quantity
@@ -642,20 +642,20 @@ function clearDeck() {
 
     <!-- Recommendations view -->
     <section v-else class="space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-3 bg-neutral-900 border border-neutral-800 rounded p-3">
+      <div class="flex flex-wrap items-center justify-between gap-3 bg-neutral-900 border border-neutral-800 rounded-sm p-3">
         <div class="text-xs text-neutral-400 space-y-1">
           <div>Click a card to add or remove it from your deck.</div>
           <div class="flex gap-3">
             <span class="flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-sm bg-emerald-700 inline-block" />
+              <span class="w-2.5 h-2.5 rounded-xs bg-emerald-700 inline-block" />
               Owned
             </span>
             <span class="flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-sm bg-neutral-700 inline-block" />
+              <span class="w-2.5 h-2.5 rounded-xs bg-neutral-700 inline-block" />
               Missing
             </span>
             <span class="flex items-center gap-1.5">
-              <span class="w-2.5 h-2.5 rounded-sm ring-1 ring-amber-500 bg-neutral-900 inline-block" />
+              <span class="w-2.5 h-2.5 rounded-xs ring-1 ring-amber-500 bg-neutral-900 inline-block" />
               Already in deck
             </span>
           </div>
@@ -666,13 +666,13 @@ function clearDeck() {
             Show missing
           </label>
           <button
-            class="text-xs px-2 py-1 rounded bg-neutral-800 hover:bg-neutral-700"
+            class="text-xs px-2 py-1 rounded-sm bg-neutral-800 hover:bg-neutral-700"
             @click="expandAllCategories"
           >
             Expand all
           </button>
           <button
-            class="text-xs px-2 py-1 rounded bg-neutral-800 hover:bg-neutral-700"
+            class="text-xs px-2 py-1 rounded-sm bg-neutral-800 hover:bg-neutral-700"
             @click="collapseAllCategories"
           >
             Collapse all
@@ -686,7 +686,7 @@ function clearDeck() {
       <div
         v-for="cat in deck.categories"
         :key="cat.category"
-        class="border border-neutral-800 rounded overflow-hidden"
+        class="border border-neutral-800 rounded-sm overflow-hidden"
       >
         <button
           class="w-full flex items-center gap-3 px-3 py-2 bg-neutral-900 hover:bg-neutral-800 text-left"
@@ -697,19 +697,19 @@ function clearDeck() {
           </span>
           <span class="font-semibold flex-1 min-w-0 truncate">{{ cat.header }}</span>
           <span
-            class="text-xs px-1.5 py-0.5 rounded bg-amber-900/40 text-amber-300 tabular-nums"
+            class="text-xs px-1.5 py-0.5 rounded-sm bg-amber-900/40 text-amber-300 tabular-nums"
             :title="'In your deck'"
           >
             {{ inDeckCount([...cat.owned, ...cat.missing]) }} in deck
           </span>
           <span
-            class="text-xs px-1.5 py-0.5 rounded bg-emerald-900/40 text-emerald-300 tabular-nums"
+            class="text-xs px-1.5 py-0.5 rounded-sm bg-emerald-900/40 text-emerald-300 tabular-nums"
             :title="'Owned in your collection'"
           >
             {{ cat.owned.length }} owned
           </span>
           <span
-            class="text-xs px-1.5 py-0.5 rounded bg-rose-900/30 text-rose-300 tabular-nums"
+            class="text-xs px-1.5 py-0.5 rounded-sm bg-rose-900/30 text-rose-300 tabular-nums"
             :title="'Not in your collection'"
           >
             {{ cat.missing.length }} missing
@@ -782,12 +782,12 @@ function clearDeck() {
         </div>
         <textarea
           v-model="exportText"
-          class="w-full h-96 p-3 bg-neutral-950 border border-neutral-700 rounded font-mono text-sm"
+          class="w-full h-96 p-3 bg-neutral-950 border border-neutral-700 rounded-sm font-mono text-sm"
           readonly
         />
         <div class="flex gap-2 justify-end">
           <button
-            class="px-3 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-sm"
+            class="px-3 py-1.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 text-sm"
             @click="copyExport"
           >
             Copy to clipboard

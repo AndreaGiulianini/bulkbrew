@@ -35,7 +35,7 @@ are flagged as missing so you know exactly what to buy.
 - **Auto-fill deckbuilder** — picks cards according to:
   - EDHREC's per-commander type composition (creatures, instants, artifacts…)
   - A **per-type cap** so overlay categories (game changers, top cards, high
-    synergy) can't flood the deck with mana rocks.
+    lift) can't flood the deck with mana rocks.
   - **Inclusion × synergy** blended score — user-tunable synergy weight.
   - **Role-deficit pass** — guarantees at least 8 ramp, 8 draw, 5 removal and
     2 wipes whenever your collection can cover them.
@@ -67,7 +67,7 @@ are flagged as missing so you know exactly what to buy.
 - **[Nuxt 4](https://nuxt.com)** + **Vue 3** with `<script setup>` and
   TypeScript strict mode throughout
 - **[Pinia](https://pinia.vuejs.org)** for state
-- **[Tailwind CSS](https://tailwindcss.com)** with a custom muted-teal /
+- **[Tailwind CSS 4](https://tailwindcss.com)** with a custom muted-teal /
   tangerine / shadow-grey palette
 - **[Cinzel](https://fonts.google.com/specimen/Cinzel)** (Google Fonts) for
   the wordmark
@@ -91,7 +91,7 @@ cache layers all live in your browser.
 
 ## Quick start
 
-Requirements: Node ≥ 20, `npm`.
+Requirements: Node 22 (≥ 22.22.3), 24 (≥ 24.15) or 26+, and `npm`.
 
 ```bash
 npm install
@@ -143,7 +143,7 @@ Implemented in `app/stores/deck.ts` (`_autoFillImpl`):
    non-basics if "Fill gaps" is on).
 3. **EDHREC non-land categories** — fill each category (`creatures`,
    `instants`, `sorceries`, `manaartifacts`, `utilityartifacts`,
-   `enchantments`, `planeswalkers`, `gamechangers`, `highsynergycards`,
+   `enchantments`, `planeswalkers`, `gamechangers`, `highliftcards`,
    `topcards`) up to its per-commander target, sorted by
    `inclusion + synergyWeight × synergy`.
 4. **Role-deficit pass** — for ramp / draw / removal / wipes in order,

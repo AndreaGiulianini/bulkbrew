@@ -138,7 +138,7 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
       type="search"
       placeholder="Search commanders..."
       aria-label="Search commanders"
-      class="w-full max-w-md px-3 py-2 rounded bg-neutral-900 border border-neutral-700 focus:outline-none focus:border-emerald-500"
+      class="w-full max-w-md px-3 py-2 rounded-sm bg-neutral-900 border border-neutral-700 focus:outline-hidden focus:border-emerald-500"
     />
 
     <div class="flex items-center gap-3 text-sm text-neutral-400 flex-wrap">
@@ -170,13 +170,13 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
         <CardImage :name="c.name" :scryfall-id="c.scryfallId" size="normal" hover-preview />
         <span
           v-if="c.rank"
-          class="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-black/80 text-amber-300 text-[10px] font-semibold tabular-nums shadow ring-1 ring-black/40"
+          class="absolute top-1 right-1 px-1.5 py-0.5 rounded-sm bg-black/80 text-amber-300 text-[10px] font-semibold tabular-nums shadow-sm ring-1 ring-black/40"
           title="EDHREC commander rank (popularity)"
         >
           #{{ c.rank.toLocaleString() }}
         </span>
         <span
-          class="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[10px] font-semibold tracking-wide ring-1 shadow"
+          class="absolute top-1 left-1 px-1.5 py-0.5 rounded-sm text-[10px] font-semibold tracking-wide ring-1 shadow-sm"
           :class="
             ownedBadge(c.name) === 'owned'
               ? 'bg-emerald-950/85 text-emerald-200 ring-emerald-700/60'
@@ -212,7 +212,7 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
       <div class="text-sm text-neutral-300 flex-1 min-w-0">
         Don't see your commander?
         <span class="text-neutral-500">Try the exact card name —</span>
-        <code class="text-emerald-400 text-xs px-1 py-0.5 rounded bg-black/40 ml-1">
+        <code class="text-emerald-400 text-xs px-1 py-0.5 rounded-sm bg-black/40 ml-1">
           {{ fallbackSlug || trimmedQuery }}
         </code>
       </div>

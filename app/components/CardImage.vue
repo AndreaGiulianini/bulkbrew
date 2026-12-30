@@ -105,7 +105,7 @@ function onLeave() {
     :alt="name"
     loading="lazy"
     decoding="async"
-    class="rounded-lg shadow"
+    class="rounded-lg shadow-sm"
     @error="($event.target as HTMLImageElement).style.opacity = '0.3'"
     @mouseenter="onEnter"
     @mouseleave="onLeave"
@@ -115,7 +115,7 @@ function onLeave() {
       v-if="hovered && previewStyle"
       :src="previewSrc"
       :alt="name"
-      class="fixed z-[100] w-80 rounded-lg shadow-2xl pointer-events-none ring-1 ring-black/50"
+      class="fixed z-100 w-80 rounded-lg shadow-2xl pointer-events-none ring-1 ring-black/50"
       :style="previewStyle"
     />
   </Teleport>

@@ -1,5 +1,5 @@
 {
-  "$schema": "https://biomejs.dev/schemas/2.4.12/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
   "vcs": {
     "enabled": false,
     "clientKind": "git",
@@ -15,7 +15,8 @@
       "!.cache",
       "!.sessions",
       "!dist",
-      "!package-lock.json"
+      "!package-lock.json",
+      "!**/*.md"
     ]
   },
   "formatter": {
@@ -36,7 +37,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "recommended": true,
+      "preset": "recommended",
       "style": {
         "noNonNullAssertion": "warn",
         "useImportType": "error"
@@ -51,6 +52,9 @@
     }
   },
   "css": {
+    "parser": {
+      "tailwindDirectives": true
+    },
     "formatter": {
       "enabled": true
     },
@@ -80,11 +84,11 @@
       }
     },
     {
-      "includes": ["**/assets/css/tailwind.css", "**/*.tailwind.css"],
+      "includes": ["app/pages/**"],
       "linter": {
         "rules": {
-          "suspicious": {
-            "noUnknownAtRules": "off"
+          "style": {
+            "useVueMultiWordComponentNames": "off"
           }
         }
       }

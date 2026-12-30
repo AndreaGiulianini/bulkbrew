@@ -78,13 +78,13 @@ function onEnter() {
       <span v-if="owned && ownedQuantity && ownedQuantity > 1" class="text-emerald-400 text-xs">×{{ ownedQuantity }}</span>
     </span>
     <span v-if="pct !== null" class="text-xs text-neutral-400 tabular-nums shrink-0">{{ pct }}%</span>
-    <span v-if="adviceLabel" class="text-[10px] px-1.5 py-0.5 rounded shrink-0" :class="adviceLabel.cls">{{ adviceLabel.text }}</span>
+    <span v-if="adviceLabel" class="text-[10px] px-1.5 py-0.5 rounded-sm shrink-0" :class="adviceLabel.cls">{{ adviceLabel.text }}</span>
     <span v-if="inDeck" class="text-amber-400 text-xs shrink-0">✓ in deck</span>
 
     <Teleport to="body">
       <div
         v-if="hovered && previewStyle"
-        class="fixed z-[100] w-80 pointer-events-none"
+        class="fixed z-100 w-80 pointer-events-none"
         :style="previewStyle"
       >
         <CardImage :name="name" :scryfall-id="scryfallId" size="normal" />
