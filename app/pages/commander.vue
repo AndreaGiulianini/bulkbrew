@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useCardsStore } from "~/stores/cards";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
@@ -27,7 +27,7 @@ const limit = ref(BATCH);
 const loading = ref(true);
 const loadError = ref(false);
 
-const picking = ref<Card | null>(null);
+const picking = shallowRef<Card | null>(null);
 const pickError = ref<string | null>(null);
 
 onMounted(async () => {
@@ -133,15 +133,26 @@ watch([scope, search], () => {
 onBeforeUnmount(() => {
   clearTimeout(timer);
   currentRun += 1;
+  picking.value = null;
 });
+
+const notLegal = computed(() => {
+  const names = collection.notLegal;
+  const more = names.length - 5;
+  return names.slice(0, 5).join(", ") + (more > 0 ? ` and ${more} more` : "");
+});
+
+function openDeckPage() {
+  return navigateTo({ path: "/build", query: { deck: deck.session?.id } });
+}
 
 async function pick(card: Card) {
   if (picking.value) return;
   picking.value = card;
   pickError.value = null;
   try {
-    await deck.start(card);
-    await navigateTo("/build");
+    // Leaving this page cancels
+    if (await deck.start(card, () => picking.value === card)) await openDeckPage();
   } catch (err) {
     pickError.value = err instanceof Error ? err.message : String(err);
     picking.value = null;
@@ -222,6 +233,10 @@ const SCOPES = [
       <template v-else-if="search">No commanders match.</template>
       <template v-else>You don't own any commander yet.</template>
     </div>
+
+    <p v-if="notLegal" class="text-xs text-neutral-500">
+      Not legal in Commander, so never in a deck: {{ notLegal }}.
+    </p>
 
     <div
       v-if="shown.length"

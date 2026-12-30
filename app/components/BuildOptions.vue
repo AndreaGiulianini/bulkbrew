@@ -67,7 +67,9 @@ function clear() {
         >
           Clear deck
         </button>
-        <span class="text-xs text-neutral-500">Cards you added by hand stay when you rebuild.</span>
+        <span class="text-xs text-neutral-500">
+          Cards you added by hand stay when you rebuild, and the ones you removed don't come back.
+        </span>
       </div>
     </div>
   </details>

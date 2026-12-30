@@ -38,6 +38,17 @@ onMounted(() => {
     <main class="max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
       <NuxtPage />
     </main>
+    <footer class="max-w-7xl mx-auto px-3 sm:px-4 py-6 text-xs text-neutral-500 space-y-1">
+      <p>
+        Card data from <a href="https://scryfall.com" class="underline hover:text-white">Scryfall</a>,
+        recommendations from <a href="https://edhrec.com" class="underline hover:text-white">EDHREC</a>.
+      </p>
+      <p>
+        BulkBrew is unofficial Fan Content permitted under the Fan Content Policy. Not
+        approved/endorsed by Wizards. Portions of the materials used are property of Wizards of
+        the Coast. ©Wizards of the Coast LLC.
+      </p>
+    </footer>
     <PwaUpdatePrompt />
   </div>
 </template>

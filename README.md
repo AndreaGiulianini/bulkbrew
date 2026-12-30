@@ -11,9 +11,10 @@ card from your bulk and play today, or **Buy** the card.
 
 ## Features
 
-- **Collection import** — ManaBox CSV, Moxfield collection export, or any
-  plain-text list like `1 Sol Ring`. Names that aren't recognized are listed, then
-  you go straight to the commanders.
+- **Collection import** — the CSV of ManaBox, Moxfield, Archidekt, Deckbox, Dragon
+  Shield or TCGplayer, or any plain-text list like `1 Sol Ring`. A new list can be added
+  to the collection or replace it. Lines that aren't recognized are listed, then you go
+  straight to the commanders.
 - **Commanders** (`/commander`) — how much of each deck you already own: "You own 31
   of 79" counts the cards of EDHREC's average deck, without the basic lands, and the
   most complete decks come first. Look at your own commanders or at every card that
@@ -28,17 +29,17 @@ card from your bulk and play today, or **Buy** the card.
     shopping list to copy.
   - Mix them: switch single slots, or buy only the 10 most useful cards.
 - **Options** — number of lands and highest mana value. Rebuilding keeps the cards you
-  added by hand.
+  added by hand and leaves out the ones you removed.
 - **Recommendations tab** — collapsible EDHREC categories, per-card *owned/missing*
   and *in-deck* badges, one click to add or remove a card. In a full deck, a card you
   add takes the place of the least useful slot.
 - **Stats** — deck-size progress ring, type counts, functional roles next to those of
   the average deck, mana curve histogram, color-identity source bar.
-- **Export** — one-click `Copy decklist` (Moxfield / MTGO / Arena compatible text
-  format).
+- **Export** — one-click `Copy decklist`: plain text with one `1 Sol Ring` per line and
+  `//` comments between the card types.
 - **Sessions** — auto-saved to IndexedDB, reloadable from the homepage.
 - **Offline support (PWA)** — service worker precaches the app shell and
-  permanently caches every card image you've seen (`cards.scryfall.io` URLs
+  caches the card images you've seen, up to 5,000 (`cards.scryfall.io` URLs
   are content-addressed and never change). Open a saved deck on a plane and
   the commander tile, deck list and card art all render. New builds surface
   a non-blocking "Reload" toast — no surprise refreshes mid-session.
@@ -183,5 +184,10 @@ deploy.
 - MTG card data from [Scryfall](https://scryfall.com).
 - Commander recommendations from [EDHREC](https://edhrec.com).
 - Icons / emoji from system font.
+
+BulkBrew is unofficial Fan Content permitted under the
+[Fan Content Policy](https://company.wizards.com/en/legal/fancontentpolicy). Not
+approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the
+Coast. ©Wizards of the Coast LLC.
 
 Built with 🍺 for keeping Commander brewing cheap.

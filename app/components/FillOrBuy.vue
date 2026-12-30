@@ -114,6 +114,9 @@ async function copyList() {
         {{ deck.shoppingList.length }} to buy, {{ cost(deck.shoppingList) }}
       </span>
     </div>
+    <p v-if="slots.length" class="text-xs text-neutral-500">
+      Prices are for one printing of each card. Others may cost less.
+    </p>
     <p v-if="basics" class="text-xs text-neutral-500">
       The deck also uses basic lands that aren't in your list: {{ basics }}.
     </p>

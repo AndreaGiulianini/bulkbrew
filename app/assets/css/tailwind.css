@@ -67,6 +67,9 @@
   --color-rose-800: #5f1816;
   --color-rose-900: #42100e;
   --color-rose-950: #230807;
+
+  /* Tailwind's own is too dark for small text on our backgrounds (3.8:1) */
+  --color-neutral-500: #929292;
 }
 
 /*

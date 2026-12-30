@@ -38,6 +38,8 @@ export interface BuildRequest {
   averageDeck: AverageCard[] | null;
   // The commander and the cards the user added by hand
   kept: DeckCard[];
+  // Names of the cards the user took out of the deck
+  removed: string[];
   owned: Map<string, CollectionCard>;
   find: (name: string) => Card | undefined;
   rules: BuildRules;
@@ -61,11 +63,12 @@ export function defaultRules(page: EdhrecPage, averageDeck: AverageCard[] | null
 }
 
 export function buildDeck(request: BuildRequest): { cards: DeckCard[]; slots: DeckSlot[] } {
-  const { page, averageDeck, kept, owned, find, rules } = request;
+  const { page, averageDeck, kept, removed, owned, find, rules } = request;
   const identity = new Set(request.colors);
 
   // Attractions and stickers are legal, but they are played from outside the deck
   const isPlayable = (card: Card) =>
+    !card.notLegal &&
     !/Attraction|Stickers/.test(card.type) &&
     card.colors.every((c) => identity.has(c)) &&
     (!card.needsColorless || identity.size === 0) &&
@@ -91,7 +94,7 @@ export function buildDeck(request: BuildRequest): { cards: DeckCard[]; slots: De
     inclusion: recommended.get(cardKey(card.name))?.inclusion ?? 0,
   });
 
-  const used = new Set(kept.map((c) => cardKey(c.name)));
+  const used = new Set([...kept.map((c) => c.name), ...removed].map(cardKey));
   const isFree = ({ card }: Candidate) => !used.has(cardKey(card.name));
   const count = (cards: DeckCard[]) => cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
 

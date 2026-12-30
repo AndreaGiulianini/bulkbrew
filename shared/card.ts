@@ -19,6 +19,8 @@ export interface Card {
   rank: number;
   // Only on cards that can be your commander. 1 is the most popular one
   commanderRank?: number;
+  // Banned cards, tokens and cards not released yet. They are never in the card file.
+  notLegal?: true;
 }
 
 // Sorts after every real rank
@@ -67,6 +69,7 @@ export function toCard(raw: ScryfallCard, roles: CardRole[] = []): Card {
     rank: raw.edhrec_rank ?? UNRANKED,
   };
   if (canBeCommander(raw)) card.commanderRank = UNRANKED;
+  if (raw.legalities.commander !== "legal") card.notLegal = true;
   return card;
 }
 

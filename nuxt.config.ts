@@ -31,7 +31,15 @@ export default defineNuxtConfig({
       // one failed precache request stops the service worker from installing.
       // The card file (_nuxt/cards.*.json) is in too, so saved decks open offline.
       globPatterns: ["**/*.{js,css,html,ico,png,svg,webmanifest}", "_nuxt/cards.*.json"],
-      globIgnores: ["**/node_modules/**", "**/sw.js", "**/workbox-*.js", "200.html", "404.html"],
+      // og-image.png is only for link previews.
+      globIgnores: [
+        "**/node_modules/**",
+        "**/sw.js",
+        "**/workbox-*.js",
+        "200.html",
+        "404.html",
+        "og-image.png",
+      ],
       // SPA fallback so navigations to any route serve the cached shell.
       navigateFallback: "/",
       navigateFallbackDenylist: [/^\/api\//],
@@ -114,7 +122,7 @@ export default defineNuxtConfig({
           property: "og:description",
           content: "MTG Commander decks built from your collection.",
         },
-        { property: "og:image", content: "/og-image.svg" },
+        { property: "og:image", content: "https://bulkbrew.vercel.app/og-image.png" },
         // Twitter fallback so previews render when the OG image isn't picked up.
         { name: "twitter:card", content: "summary_large_image" },
         { name: "twitter:title", content: "BulkBrew" },
@@ -122,7 +130,7 @@ export default defineNuxtConfig({
           name: "twitter:description",
           content: "MTG Commander decks built from your collection.",
         },
-        { name: "twitter:image", content: "/og-image.svg" },
+        { name: "twitter:image", content: "https://bulkbrew.vercel.app/og-image.png" },
       ],
       link: [
         { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
