@@ -16,9 +16,10 @@ const allBuy = computed(() => deck.slotsToBuy.length === slots.value.length);
 
 const fillSummary = computed(() => {
   const count = (match?: string) => slots.value.filter((s) => s.owned?.match === match).length;
-  const [good, filler, empty] = [count("good"), count("filler"), count()];
+  const [good, basic, filler, empty] = [count("good"), count("basic"), count("filler"), count()];
   return [
     good && `${good} good ${good === 1 ? "substitute" : "substitutes"}`,
+    basic && `${basic} basic ${basic === 1 ? "land" : "lands"}`,
     filler && `${filler} ${filler === 1 ? "filler" : "fillers"}`,
     empty && `${empty} left empty`,
   ]

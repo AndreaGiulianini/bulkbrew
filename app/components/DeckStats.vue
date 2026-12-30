@@ -6,22 +6,30 @@ import type { DeckStats } from "~~/shared/types";
 const props = defineProps<{
   stats: DeckStats;
   landTarget: number;
-  // What EDHREC's average deck plays, when there is one
+  // What EDHREC's average budget deck plays, when there is one
   roleTargets: Record<CardRole, number> | null;
 }>();
 
 const curveMax = computed(() => Math.max(1, ...props.stats.curve));
-const totalPips = computed(() => {
-  const p = props.stats.pips;
-  return p.W + p.U + p.B + p.R + p.G + p.C;
-});
+const landColors = computed(() =>
+  (["W", "U", "B", "R", "G", "C"] as const)
+    .map((color) => ({ color, lands: props.stats.landColors[color] }))
+    .filter(({ lands }) => lands > 0),
+);
 
-const ROLES: Array<{ key: CardRole; label: string }> = [
+const ALL_ROLES: Array<{ key: CardRole; label: string }> = [
   { key: "ramp", label: "Ramp" },
   { key: "draw", label: "Draw" },
   { key: "removal", label: "Removal" },
   { key: "wipe", label: "Wipes" },
+  { key: "counterspell", label: "Counterspells" },
 ];
+// Only blue decks play counterspells
+const roles = computed(() =>
+  ALL_ROLES.filter(
+    ({ key }) => key !== "counterspell" || props.stats.roles[key] || props.roleTargets?.[key],
+  ),
+);
 
 // The average is a guide, not a rule: only a clear gap deserves a warning
 function color(count: number, target: number): string {
@@ -67,10 +75,10 @@ function color(count: number, target: number): string {
       <div class="text-neutral-500 text-[10px] uppercase mb-1">Functional roles</div>
       <div class="flex gap-2 flex-wrap text-[11px]">
         <span
-          v-for="r in ROLES"
+          v-for="r in roles"
           :key="r.key"
           class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-neutral-800"
-          :title="roleTargets ? `EDHREC's average deck plays ${roleTargets[r.key]}` : undefined"
+          :title="roleTargets ? `EDHREC's average budget deck plays ${roleTargets[r.key]}` : undefined"
         >
           <span class="text-neutral-500">{{ r.label }}</span>
           <span
@@ -106,21 +114,19 @@ function color(count: number, target: number): string {
       </div>
     </div>
 
-    <!-- Color pips -->
-    <div v-if="totalPips > 0">
-      <div class="text-neutral-500 text-[10px] uppercase mb-1">Color identity sources</div>
-      <div class="flex h-2 rounded-sm overflow-hidden bg-neutral-800">
+    <!-- A land that gives two colors counts for both -->
+    <div v-if="landColors.length">
+      <div class="text-neutral-500 text-[10px] uppercase mb-1">Lands for each color</div>
+      <div class="flex h-2 rounded-sm overflow-hidden bg-neutral-800" aria-hidden="true">
         <div
-          v-for="color in ['W', 'U', 'B', 'R', 'G', 'C'] as const"
+          v-for="{ color, lands } in landColors"
           :key="color"
           :class="`mana-${color}`"
-          :style="{ width: `${(stats.pips[color] / totalPips) * 100}%` }"
+          :style="{ flexGrow: lands }"
         />
       </div>
       <div class="flex gap-2 mt-1 text-[10px] text-neutral-400">
-        <span v-for="color in ['W', 'U', 'B', 'R', 'G', 'C'] as const" :key="color" v-show="stats.pips[color] > 0">
-          {{ color }} {{ stats.pips[color] }}
-        </span>
+        <span v-for="{ color, lands } in landColors" :key="color">{{ color }} {{ lands }}</span>
       </div>
     </div>
   </div>
