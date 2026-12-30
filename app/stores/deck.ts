@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { BASIC_BY_COLOR, isLand, typeGroup } from "~/utils/card-types";
+import { BASIC_BY_COLOR, isBasicLand, isLand, typeGroup } from "~/utils/card-types";
 import { buildDeck, DECK_SIZE, defaultRules } from "~/utils/deck-builder";
 import { getAverageDeck, getCommanderPage } from "~/utils/edhrec";
 import { cardKey, edhrecSlug } from "~/utils/slug";
@@ -108,6 +108,27 @@ function countCards(cards: DeckCard[]): number {
   return cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
 }
 
+interface Recs {
+  page: EdhrecPage;
+  averageDeck: AverageCard[] | null;
+}
+
+async function fetchRecs(commanderName: string, slug?: string): Promise<Recs> {
+  const edhrec = slug ?? edhrecSlug(frontFaceName(commanderName));
+  const [page, averageDeck] = await Promise.all([
+    getCommanderPage(edhrec),
+    // The recommendations are enough to build a deck
+    getAverageDeck(edhrec).catch(() => null),
+  ]);
+  if (!page) throw new Error(`EDHREC has no page for "${commanderName}" yet.`);
+  return { page, averageDeck };
+}
+
+function namesIn({ page, averageDeck }: Recs): string[] {
+  const lists = page.container?.json_dict?.cardlists ?? [];
+  return [...lists.flatMap((list) => list.cardviews), ...(averageDeck ?? [])].map((c) => c.name);
+}
+
 export const useDeckStore = defineStore("deck", {
   state: (): State => ({
     session: null,
@@ -165,6 +186,18 @@ export const useDeckStore = defineStore("deck", {
     shoppingList(s): string[] {
       const fixed = s.session?.slots ? s.session.cards.filter((c) => !c.fromCollection) : [];
       return [...fixed.map((c) => c.name), ...this.slotsToBuy.map((slot) => slot.ideal.name)];
+    },
+    // The basic lands of the commander's colors, and the snow ones that are in the deck
+    basics(s): Array<{ name: string; quantity: number }> {
+      const cards = useCardsStore();
+      const colors = s.session?.colorIdentity.length ? s.session.colorIdentity : ["C"];
+      const quantities = new Map(colors.map((c) => [BASIC_BY_COLOR[c] ?? "", 0]));
+      for (const { name, quantity } of s.session?.cards ?? []) {
+        if (BASIC_NAMES.has(name) || isBasicLand(cards.find(name))) {
+          quantities.set(name, quantity ?? 1);
+        }
+      }
+      return Array.from(quantities, ([name, quantity]) => ({ name, quantity }));
     },
     // Basic lands of the deck that aren't in the collection
     missingBasics(): Array<{ name: string; quantity: number }> {
@@ -270,8 +303,12 @@ export const useDeckStore = defineStore("deck", {
   },
 
   actions: {
-    // Makes a new deck for a commander, builds it and saves it
-    async start(commander: Card) {
+    // Makes a new deck for a commander, builds it and saves it. Nothing changes until
+    // all the data is there. Resolves to false when the user went elsewhere meanwhile.
+    async start(commander: Card, isStillWanted: () => boolean): Promise<boolean> {
+      const recs = await fetchRecs(commander.name);
+      await useCardsStore().load(namesIn(recs));
+      if (!isStillWanted()) return false;
       const owned = useCollectionStore().getOwned(commander.name);
       const scryfallId = owned?.scryfallId || commander.id;
       const now = new Date().toISOString();
@@ -293,18 +330,12 @@ export const useDeckStore = defineStore("deck", {
         createdAt: now,
         updatedAt: now,
       };
-      this.edhrec = null;
-      this.averageDeck = null;
-      try {
-        await this.loadRecs();
-        if (!this.edhrec) throw new Error(this.error ?? "EDHREC didn't answer.");
-        await this.loadCards();
-      } catch (err) {
-        this.session = null;
-        throw err;
-      }
+      this.edhrec = recs.page;
+      this.averageDeck = recs.averageDeck;
+      this.error = null;
       this.build();
       await this.save();
+      return true;
     },
 
     loadSession(session: DeckSession) {
@@ -313,48 +344,68 @@ export const useDeckStore = defineStore("deck", {
       this.averageDeck = null;
     },
 
-    // Loads the card data of the deck and of the recommendations. Also fills in
-    // and saves the Scryfall IDs that some deck cards miss, such as unowned basics.
-    async loadCards(): Promise<void> {
-      if (!this.session) return;
-      const cards = useCardsStore();
-      const recs = this.edhrec?.container?.json_dict?.cardlists ?? [];
-      await cards.load([
-        ...this.deckCards.map((c) => c.name),
-        ...recs.flatMap((list) => list.cardviews.map((c) => c.name)),
-        ...(this.averageDeck ?? []).map((c) => c.name),
-      ]);
-      let mutated = false;
-      for (const card of this.session.cards) {
-        if (card.scryfallId) continue;
-        const id = cards.find(card.name)?.id;
-        if (!id) continue;
-        card.scryfallId = id;
-        mutated = true;
-      }
-      if (mutated) await this.save();
-    },
-
+    // Loads the recommendations for the open deck. The answer is dropped when another
+    // deck was opened meanwhile.
     async loadRecs() {
-      if (!this.session || this.loadingRecs) return;
+      if (!this.session) return;
+      const { id, commanderName, commanderSlug } = this.session;
+      const isOpen = () => this.session?.id === id;
       this.loadingRecs = true;
       this.error = null;
       try {
-        const { commanderSlug, commanderName } = this.session;
-        const slug = commanderSlug ?? edhrecSlug(frontFaceName(commanderName));
-        const [page, averageDeck] = await Promise.all([
-          getCommanderPage(slug),
-          // The recommendations are enough to build a deck
-          getAverageDeck(slug).catch(() => null),
-        ]);
-        if (!page) throw new Error(`EDHREC has no page for "${commanderName}" yet.`);
-        this.edhrec = page;
-        this.averageDeck = averageDeck;
+        const recs = await fetchRecs(commanderName, commanderSlug);
+        if (!isOpen()) return;
+        this.edhrec = recs.page;
+        this.averageDeck = recs.averageDeck;
       } catch (err) {
-        this.error = err instanceof Error ? err.message : String(err);
+        if (isOpen()) this.error = err instanceof Error ? err.message : String(err);
       } finally {
-        this.loadingRecs = false;
+        if (isOpen()) this.loadingRecs = false;
       }
+    },
+
+    // Loads the card data of the deck and of the recommendations, then brings the deck
+    // up to date with it and with the collection.
+    async loadCards(): Promise<void> {
+      if (!this.session) return;
+      const { id } = this.session;
+      const page = this.edhrec;
+      await useCardsStore().load([
+        ...this.deckCards.map((c) => c.name),
+        ...(page ? namesIn({ page, averageDeck: this.averageDeck }) : []),
+      ]);
+      if (this.session?.id === id) this.refresh();
+    },
+
+    // Cards bought or sold since the deck was saved: the owned ones are marked as such,
+    // and a bought card takes its slot. Also fills in missing Scryfall IDs.
+    refresh() {
+      if (!this.session) return;
+      const collection = useCollectionStore();
+      const { cards, slots } = this.session;
+      const isBought = (slot: DeckSlot) => collection.isOwned(slot.ideal.name);
+      const next = cards.map((card) => ({
+        ...card,
+        scryfallId: card.scryfallId || useCardsStore().find(card.name)?.id,
+        // Everybody has basic lands, and an empty collection may not have been read
+        fromCollection:
+          BASIC_NAMES.has(card.name) || !collection.count
+            ? card.fromCollection
+            : collection.isOwned(card.name),
+      }));
+      for (const { ideal } of slots?.filter(isBought) ?? []) {
+        next.push({
+          ...ideal,
+          scryfallId: collection.getOwned(ideal.name)?.scryfallId || ideal.scryfallId,
+          category: "",
+          fromCollection: true,
+          quantity: 1,
+          source: "edhrec",
+        });
+      }
+      if (JSON.stringify(next) === JSON.stringify(cards)) return;
+      this.session = { ...this.session, cards: next, slots: slots?.filter((s) => !isBought(s)) };
+      this.touch();
     },
 
     // Builds the deck again with the current collection and rules. The cards added by
@@ -370,6 +421,7 @@ export const useDeckStore = defineStore("deck", {
         page: this.edhrec,
         averageDeck: this.averageDeck,
         kept: this.session.cards.filter((c) => c.category === "commander" || c.source === "manual"),
+        removed: this.session.removed ?? [],
         owned: useCollectionStore().ownedByName,
         find: useCardsStore().find,
         rules,
@@ -403,6 +455,7 @@ export const useDeckStore = defineStore("deck", {
       inclusion?: number;
     }) {
       if (!this.session || this.deckNames.has(cardKey(card.name))) return;
+      this.session.removed = this.session.removed?.filter((n) => cardKey(n) !== cardKey(card.name));
       const slots = this.session.slots ?? [];
       const own = slots.find((s) => cardKey(s.ideal.name) === cardKey(card.name));
       if (own && !card.fromCollection) return this.pickSlot(own, "buy");
@@ -428,13 +481,34 @@ export const useDeckStore = defineStore("deck", {
     removeCard(name: string) {
       if (!this.session) return;
       const isIt = (c: { name: string }) => cardKey(c.name) === cardKey(name);
-      const { cards, slots = [] } = this.session;
-      if (cards.some(isIt)) {
-        this.session.cards = cards.filter((c) => c.category === "commander" || !isIt(c));
+      const { cards, slots = [], removed = [] } = this.session;
+      const slot = slots.find((s) => isIt(s.pick === "buy" ? s.ideal : (s.owned ?? s.ideal)));
+      if (slot?.pick === "buy") {
+        slot.pick = "fill";
       } else {
-        const slot = slots.find((s) => isIt(s.pick === "buy" ? s.ideal : (s.owned ?? s.ideal)));
-        if (slot?.pick === "buy") slot.pick = "fill";
-        else if (slot) this.dropSlot(slot);
+        this.session.cards = cards.filter((c) => c.category === "commander" || !isIt(c));
+        this.session.removed = [...removed, name];
+        if (slot) this.dropSlot(slot);
+      }
+      this.touch();
+    },
+
+    // Adds or takes away copies of a basic land
+    changeBasic(name: string, amount: number) {
+      if (!this.session) return;
+      const card = this.session.cards.find((c) => c.name === name);
+      if (card) {
+        card.quantity = (card.quantity ?? 1) + amount;
+        if (card.quantity < 1) this.session.cards = this.session.cards.filter((c) => c !== card);
+      } else if (amount > 0) {
+        this.session.cards.push({
+          name,
+          scryfallId: useCardsStore().find(name)?.id,
+          category: "lands",
+          fromCollection: true,
+          quantity: amount,
+          source: "edhrec",
+        });
       }
       this.touch();
     },
@@ -448,6 +522,7 @@ export const useDeckStore = defineStore("deck", {
       if (!this.session) return;
       this.session.cards = this.session.cards.filter((c) => c.category === "commander");
       this.session.slots = [];
+      this.session.removed = [];
       this.touch();
     },
 

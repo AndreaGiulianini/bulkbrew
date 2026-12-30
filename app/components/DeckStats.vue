@@ -77,7 +77,7 @@ function color(count: number, target: number): string {
             class="font-semibold tabular-nums"
             :class="color(stats.roles[r.key], roleTargets?.[r.key] ?? 0)"
           >
-            {{ stats.roles[r.key] }}<span v-if="roleTargets" class="text-neutral-600">/{{ roleTargets[r.key] }}</span>
+            {{ stats.roles[r.key] }}<span v-if="roleTargets" class="text-neutral-500">/{{ roleTargets[r.key] }}</span>
           </span>
         </span>
       </div>

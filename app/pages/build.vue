@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
 import { usePricesStore } from "~/stores/prices";
+import { useSessionsStore } from "~/stores/sessions";
 import { cardKey } from "~/utils/slug";
 import type { EnrichedRec } from "~~/shared/types";
 
 const deck = useDeckStore();
 const collection = useCollectionStore();
 const prices = usePricesStore();
-const showExport = ref(false);
+const sessions = useSessionsStore();
+const exportDialog = ref<HTMLDialogElement | null>(null);
 const exportText = ref("");
-const copiedAt = ref<string | null>(null);
+const copied = ref(false);
 const view = ref<"deck" | "recs">("deck");
 const collapsedCategories = ref<Set<string>>(new Set());
 
@@ -36,7 +38,17 @@ function inDeckCount(recs: { name: string }[]): number {
   return n;
 }
 
-onMounted(async () => {
+// The address has the deck, so it stays open after a reload
+const route = useRoute();
+watch(() => route.query.deck, openDeck, { immediate: true });
+
+async function openDeck() {
+  const id = route.query.deck;
+  if (id && deck.session?.id !== id) {
+    await sessions.refresh();
+    const saved = sessions.sessions.find((s) => s.id === id);
+    if (saved) deck.loadSession(saved);
+  }
   if (!deck.session) {
     await navigateTo("/commander");
     return;
@@ -44,7 +56,7 @@ onMounted(async () => {
   await collection.load();
   if (!deck.edhrec) await deck.loadRecs();
   await deck.loadCards().catch((err) => handleError("Loading card data", err));
-});
+}
 
 const commanderOwned = computed(() => deck.session?.cards[0]?.fromCollection !== false);
 
@@ -109,16 +121,15 @@ function rebuildOldDeck() {
 
 function doExport() {
   exportText.value = deck.exportText();
-  showExport.value = true;
-}
-
-async function copyExport() {
-  await navigator.clipboard.writeText(exportText.value);
+  exportDialog.value?.showModal();
 }
 
 async function copyDeck() {
   await navigator.clipboard.writeText(deck.exportText());
-  copiedAt.value = new Date().toLocaleTimeString();
+  copied.value = true;
+  setTimeout(() => {
+    copied.value = false;
+  }, 2000);
 }
 
 function addRec(category: string, rec: EnrichedRec) {
@@ -210,13 +221,16 @@ function inDeck(name: string): boolean {
             <span class="flex-1 min-w-0 wrap-break-word">{{ actionError }}</span>
             <button class="text-rose-300 hover:text-white shrink-0" aria-label="Dismiss error" @click="actionError = null">×</button>
           </div>
+          <p v-if="deck.deckSize > 100" class="text-xs text-amber-300">
+            {{ deck.deckSize - 100 }} too many: a Commander deck has exactly 100 cards.
+          </p>
           <div class="flex flex-wrap items-center gap-2">
             <button
               type="button"
               class="px-3 py-1.5 text-sm rounded-lg bg-neutral-800 hover:bg-neutral-700 transition-colors"
               @click="copyDeck"
             >
-              {{ copiedAt ? "Copied" : "Copy decklist" }}
+              {{ copied ? "Copied" : "Copy decklist" }}
             </button>
             <button
               type="button"
@@ -421,10 +435,33 @@ function inDeck(name: string): boolean {
             :from-collection="c.fromCollection"
             :quantity="c.quantity"
             :source="c.source"
-            :removable="grp.group !== 'Commander'"
+            :removable="grp.group !== 'Commander' && !deck.basics.some((b) => b.name === c.name)"
             @remove="removeCard(c.name)"
           />
         </div>
+      </div>
+      <div v-if="deck.deckSize > 1" class="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        <span class="font-semibold text-neutral-300">Basic lands</span>
+        <span v-for="b in deck.basics" :key="b.name" class="inline-flex items-center gap-2">
+          <button
+            type="button"
+            class="w-7 h-7 rounded-md bg-neutral-700 hover:bg-neutral-600 disabled:opacity-40 font-bold"
+            :aria-label="`Remove one ${b.name}`"
+            :disabled="!b.quantity"
+            @click="deck.changeBasic(b.name, -1)"
+          >
+            −
+          </button>
+          <span class="tabular-nums">{{ b.quantity }} {{ b.name }}</span>
+          <button
+            type="button"
+            class="w-7 h-7 rounded-md bg-neutral-700 hover:bg-neutral-600 font-bold"
+            :aria-label="`Add one ${b.name}`"
+            @click="deck.changeBasic(b.name, 1)"
+          >
+            +
+          </button>
+        </span>
       </div>
       <div v-if="deck.slotGroups.length" id="open-slots" class="space-y-4 scroll-mt-4">
         <h2 class="text-lg font-semibold">Open slots</h2>
@@ -575,31 +612,40 @@ function inDeck(name: string): boolean {
       </div>
     </section>
 
-    <!-- Export modal -->
-    <div
-      v-if="showExport"
-      class="fixed inset-0 bg-black/70 flex items-center justify-center z-50 p-4"
-      @click.self="showExport = false"
+    <dialog
+      ref="exportDialog"
+      aria-labelledby="export-title"
+      class="m-auto bg-neutral-900 text-neutral-200 border border-neutral-700 rounded-lg max-w-2xl w-[calc(100%-2rem)] p-4 backdrop:bg-black/70"
+      @click.self="exportDialog?.close()"
     >
-      <div class="bg-neutral-900 border border-neutral-700 rounded-lg max-w-2xl w-full p-4 space-y-3">
+      <div class="space-y-3">
         <div class="flex items-center justify-between">
-          <h3 class="font-semibold">Export decklist</h3>
-          <button class="text-neutral-400 hover:text-white" @click="showExport = false">×</button>
+          <h3 id="export-title" class="font-semibold">Export decklist</h3>
+          <button
+            type="button"
+            class="text-neutral-400 hover:text-white px-2"
+            aria-label="Close"
+            @click="exportDialog?.close()"
+          >
+            ×
+          </button>
         </div>
         <textarea
           v-model="exportText"
+          aria-label="Decklist"
           class="w-full h-96 p-3 bg-neutral-950 border border-neutral-700 rounded-sm font-mono text-sm"
           readonly
         />
         <div class="flex gap-2 justify-end">
           <button
+            type="button"
             class="px-3 py-1.5 rounded-sm bg-emerald-600 hover:bg-emerald-500 text-sm"
-            @click="copyExport"
+            @click="copyDeck"
           >
-            Copy to clipboard
+            {{ copied ? "Copied" : "Copy to clipboard" }}
           </button>
         </div>
       </div>
-    </div>
+    </dialog>
   </div>
 </template>

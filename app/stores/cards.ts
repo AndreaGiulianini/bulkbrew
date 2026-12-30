@@ -58,8 +58,9 @@ export const useCardsStore = defineStore("cards", {
       if (!data.length) return;
       this.byName = markRaw(
         new Map([
-          ...this.byName,
           ...data.map((raw): [string, Card] => [cardKey(raw.name), toCard(raw)]),
+          // Last, so that a token never takes the place of the card with the same name
+          ...this.byName,
         ]),
       );
     },

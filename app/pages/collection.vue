@@ -92,7 +92,7 @@ function scryfallUrl(card: (typeof collection.cards)[number]): string {
       >
         <a
           v-for="c in filtered"
-          :key="c.scryfallId || `${c.name}/${c.copies[0]?.setCode}/${c.copies[0]?.collectorNumber}`"
+          :key="`${c.name}/${c.copies[0]?.setCode}/${c.copies[0]?.collectorNumber}`"
           :href="scryfallUrl(c)"
           target="_blank"
           rel="noopener noreferrer"

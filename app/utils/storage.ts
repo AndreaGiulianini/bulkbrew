@@ -26,7 +26,7 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  const opening = new Promise<IDBDatabase>((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -39,7 +39,12 @@ function openDb(): Promise<IDBDatabase> {
     req.onerror = () => reject(req.error);
     req.onblocked = () => reject(new Error("IndexedDB upgrade blocked"));
   });
-  return dbPromise;
+  dbPromise = opening;
+  // The next call tries again
+  opening.catch(() => {
+    dbPromise = null;
+  });
+  return opening;
 }
 
 function promisify<T>(req: IDBRequest<T>): Promise<T> {
@@ -157,13 +162,10 @@ async function maybeSweep(): Promise<void> {
   }
 }
 
-// Single-key helpers for the collection / sessions data (no TTL).
+// Single-key helpers for the collection / sessions data (no TTL). A failed read is an
+// error and not "nothing there": who saves next would overwrite the user's data.
 export async function loadDoc<T>(namespace: string, key: string): Promise<T | null> {
-  try {
-    return (await idbGet<T>(nsKey(namespace, key))) ?? null;
-  } catch {
-    return null;
-  }
+  return (await idbGet<T>(nsKey(namespace, key))) ?? null;
 }
 
 export async function saveDoc<T>(namespace: string, key: string, value: T): Promise<void> {

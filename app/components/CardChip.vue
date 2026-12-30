@@ -62,9 +62,11 @@ function onEnter() {
 </script>
 
 <template>
-  <div
+  <button
     ref="root"
-    class="relative group rounded-md border px-2 py-1.5 text-sm flex items-center gap-2 cursor-pointer transition-colors"
+    type="button"
+    :aria-pressed="inDeck"
+    class="relative group w-full text-left rounded-md border px-2 py-1.5 text-sm flex items-center gap-2 transition-colors"
     :class="[
       owned ? 'border-emerald-700 bg-emerald-950/30 hover:bg-emerald-900/40' : 'border-neutral-700 bg-neutral-900 hover:bg-neutral-800',
       inDeck && 'ring-1 ring-amber-500',
@@ -90,5 +92,5 @@ function onEnter() {
         <CardImage :name="name" :scryfall-id="scryfallId" size="normal" />
       </div>
     </Teleport>
-  </div>
+  </button>
 </template>

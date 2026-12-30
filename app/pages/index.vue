@@ -1,13 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { useCardsStore } from "~/stores/cards";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
 import { useSessionsStore } from "~/stores/sessions";
 import type { DeckSession } from "~~/shared/types";
 
 const sessions = useSessionsStore();
-const cards = useCardsStore();
 const collection = useCollectionStore();
 const deck = useDeckStore();
 
@@ -32,11 +30,11 @@ async function open(sessionId: string) {
   const s = sessions.sessions.find((x) => x.id === sessionId);
   if (!s) return;
   deck.loadSession(s);
-  await navigateTo("/build");
+  await navigateTo({ path: "/build", query: { deck: s.id } });
 }
 
-async function remove(id: string) {
-  await sessions.remove(id);
+async function remove({ id, name }: DeckSession) {
+  if (confirm(`Delete "${name}"? You can't undo this.`)) await sessions.remove(id);
 }
 
 async function onFilePicked(e: Event) {
@@ -68,7 +66,7 @@ function pickFile() {
   collectionFileInput.value?.click();
 }
 
-async function importCollection() {
+async function importCollection(mode: "add" | "replace") {
   if (!collectionText.value.trim()) {
     importError.value = "Upload a file or paste your card list first.";
     return;
@@ -77,10 +75,9 @@ async function importCollection() {
   importNotFound.value = [];
   importing.value = true;
   try {
-    const { notFound } = await collection.importFromText(collectionText.value);
-    const unknown = await cards.findUnknown(collection.cards.map((c) => c.name));
+    importNotFound.value = await collection.importFromText(collectionText.value, mode);
     importedAt.value = new Date().toLocaleTimeString();
-    importNotFound.value = [...notFound, ...unknown];
+    collectionText.value = "";
     // With names to check, stay here so that the user sees them
     if (!importNotFound.value.length) await navigateTo("/commander");
   } catch (err) {
@@ -167,7 +164,7 @@ async function importCollection() {
             <span v-else class="text-xs text-amber-400">Empty — do this first</span>
           </div>
           <p class="text-xs text-neutral-400 mt-1">
-            Accepts a ManaBox CSV, a Moxfield collection export, or any plain-text list like
+            Accepts the CSV of ManaBox, Moxfield, Archidekt, Deckbox, Dragon Shield or TCGplayer, or any list like
             <code class="text-neutral-200">1 Sol Ring</code>. Drag a file onto this card, pick one below, or paste directly.
           </p>
         </div>
@@ -203,11 +200,30 @@ async function importCollection() {
         class="w-full px-3 py-2 rounded-sm bg-neutral-950 border border-neutral-700 focus:outline-hidden focus:border-emerald-500 font-mono text-xs resize-y"
       />
       <div class="flex items-center gap-3 flex-wrap mt-2">
+        <template v-if="collection.count">
+          <button
+            type="button"
+            :disabled="importing"
+            class="px-4 py-2 rounded-sm bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium"
+            @click="importCollection('add')"
+          >
+            {{ importing ? "Importing…" : `Add to your ${collection.count} ${collection.count === 1 ? "card" : "cards"}` }}
+          </button>
+          <button
+            type="button"
+            :disabled="importing"
+            class="px-4 py-2 rounded-sm bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 text-neutral-200"
+            @click="importCollection('replace')"
+          >
+            Replace them
+          </button>
+        </template>
         <button
+          v-else
           type="button"
           :disabled="importing"
-          class="inline-flex items-center px-4 py-2 rounded-sm bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium"
-          @click="importCollection"
+          class="px-4 py-2 rounded-sm bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-medium"
+          @click="importCollection('replace')"
         >
           {{ importing ? "Importing…" : "Import collection" }}
         </button>
@@ -219,13 +235,15 @@ async function importCollection() {
         class="mt-3 rounded-sm border border-amber-500/40 bg-amber-950/30 p-3 text-xs"
       >
         <div class="text-amber-300 font-semibold mb-1">
-          ⚠ {{ importNotFound.length }} card{{ importNotFound.length === 1 ? "" : "s" }} couldn't be recognized and won't be used:
+          ⚠ {{ importNotFound.length }}
+          {{ importNotFound.length === 1 ? "line wasn't recognized and is" : "lines weren't recognized and are" }}
+          not in your collection:
         </div>
-        <div class="text-neutral-300 wrap-break-word">
-          {{ importNotFound.slice(0, 15).join(", ") }}{{ importNotFound.length > 15 ? `, … (+${importNotFound.length - 15} more)` : "" }}
-        </div>
-        <div class="text-neutral-500 mt-1">
-          Double-check spelling (incl. split cards like "Fire // Ice") and re-import if needed, or
+        <ul class="text-neutral-300 max-h-40 overflow-y-auto wrap-break-word">
+          <li v-for="(line, i) in importNotFound" :key="i">{{ line }}</li>
+        </ul>
+        <div class="text-neutral-400 mt-1">
+          Paste the correct names above to add them, or
           <NuxtLink to="/commander" class="underline hover:text-white">go on without them</NuxtLink>.
         </div>
       </div>
@@ -300,7 +318,8 @@ async function importCollection() {
           <button
             type="button"
             class="px-4 text-rose-400 text-sm hover:text-rose-300 hover:bg-rose-950/40 border-l border-neutral-800"
-            @click="remove(s.id)"
+            :aria-label="`Delete ${s.name}`"
+            @click="remove(s)"
           >
             Delete
           </button>

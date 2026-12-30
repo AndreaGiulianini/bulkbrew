@@ -140,6 +140,8 @@ export interface DeckSession {
   // Not there on decks made before Fill and Buy existed
   slots?: DeckSlot[];
   rules?: BuildRules;
+  // Names of the cards the user took out, so that a rebuild doesn't bring them back
+  removed?: string[];
   createdAt: string;
   updatedAt: string;
 }
