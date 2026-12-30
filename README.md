@@ -6,21 +6,19 @@ BulkBrew reads your MTG card collection and builds playable EDH decks around
 any commander you own. It uses [EDHREC](https://edhrec.com)'s per-commander
 averages to get the mana base, curve and type mix right, a functional-role
 pass to guarantee ramp / draw / removal / wipes, and
-[Scryfall](https://scryfall.com) to resolve every card. Cards you don't own
-are flagged as missing so you know exactly what to buy.
+[Scryfall](https://scryfall.com)'s card data. Cards you don't own are flagged
+as missing so you know exactly what to buy.
 
 ---
 
 ## Features
 
 - **Collection import** — ManaBox CSV, Moxfield collection export, or any
-  plain-text list like `1 Sol Ring`. Imports are instant (no Scryfall calls
-  during parse); enrichment happens lazily on the page that needs it.
-  Anything Scryfall couldn't match is surfaced to you, not silently dropped.
+  plain-text list like `1 Sol Ring`. Imports are instant, and cards that
+  couldn't be matched are surfaced to you, not silently dropped.
 - **Commander picker** (`/commander`) — every card in your collection that can
   be your commander (legendary creatures, vehicles and spacecraft, and some
-  planeswalkers), ordered by **live** EDHREC commander rank (batched + cached
-  in IndexedDB).
+  planeswalkers), ordered by EDHREC commander rank.
 - **Try any commander** (`/explore`) — search EDHREC's top ~150 popular
   commanders or fall back to free-text for the long tail. Pick a commander
   you don't own and BulkBrew still auto-fills the deck from your collection
@@ -76,14 +74,20 @@ are flagged as missing so you know exactly what to buy.
   (Workbox) for the service worker, offline shell, and runtime caching
 - **[Biome](https://biomejs.dev)** for lint + format
 
-**External data**: Scryfall (card data) and EDHREC (commander recommendations
-and themes), called directly from the browser. Two layers of caching:
+**Card data**: `scripts/build-cards.mjs` runs before `dev` and `build` and makes
+`app/assets/cards.json` (about 1.4 MB compressed): every card legal in Commander,
+with its type, mana value, colors and roles from Scryfall's
+[bulk files](https://scryfall.com/docs/api/bulk-data), plus the EDHREC rank of the
+commanders. The file is not in the repo and is as old as the last deploy.
 
-- **App layer** — IndexedDB via `app/utils/storage.ts`: Scryfall cards 7 days,
-  EDHREC pages 1 day, EDHREC top-commanders list 1 day, Scryfall commander
-  catalog 7 days. Opportunistic sweep evicts entries older than 30 days.
-- **Network layer** — service worker (Workbox): `cards.scryfall.io` images
-  CacheFirst 365 days, `api.scryfall.com/cards` CacheFirst 1 day,
+**Calls from the browser**: EDHREC for the recommendations, and Scryfall only for
+what the file can't answer, which is cards released after the last deploy and the
+exact printings of a Moxfield export. Two layers of caching:
+
+- **App layer** — IndexedDB via `app/utils/storage.ts`: EDHREC pages and
+  top-commanders lists 1 day. Opportunistic sweep evicts entries older than 30 days.
+- **Network layer** — service worker (Workbox): the app and the card file are
+  precached, `cards.scryfall.io` images are CacheFirst 365 days,
   `json.edhrec.com/pages` NetworkFirst with 3s timeout + 1-day cache fallback.
 
 **Hosting**: pure static site. Deployed to Vercel's hobby tier (free) — no
@@ -100,7 +104,9 @@ npm run dev
 ```
 
 Opens on `http://localhost:3000`. On first load the collection is empty —
-import yours from the homepage.
+import yours from the homepage. The first run downloads the card data, which takes
+a few seconds. After that it is downloaded again only when it is over a day old:
+delete `app/assets/cards.json` to force it.
 
 Build for production (Vercel-compatible static output):
 
@@ -120,8 +126,8 @@ npx serve .vercel/output/static
 The repo deploys to Vercel with zero config:
 
 1. Connect this GitHub repo in the Vercel dashboard.
-2. Vercel auto-detects Nuxt, runs `npm run build`, and serves
-   `.vercel/output/static/` from the CDN.
+2. Vercel auto-detects Nuxt, runs `npm run build` (which downloads fresh card
+   data), and serves `.vercel/output/static/` from the CDN.
 3. No environment variables are required.
 
 Because there are no serverless functions or server runtime, the project
@@ -163,9 +169,10 @@ Note: the auto-fill never invents non-land cards you don't own. If your
 collection lacks playable spells in the commander's color identity, the
 deck stops short of 100 — the recommendations panel surfaces the gap.
 
-Functional-role detection is heuristic — regex over Scryfall oracle text in
-`app/utils/card-roles.ts`. Sol Ring, Cultivate etc → ramp. Swords to
-Plowshares, Doom Blade → removal. Blasphemous Act, Farewell → wipe.
+The roles come from the community tags of [Scryfall Tagger](https://tagger.scryfall.com):
+`ramp`, `draw`, `spot-removal` and `counterspell` (removal), `sweeper` (wipe), each
+with the tags below it. Cards newer than the card file have no roles until the next
+deploy.
 
 ## Known limitations
 
@@ -186,8 +193,6 @@ Plowshares, Doom Blade → removal. Blasphemous Act, Farewell → wipe.
   reading `Retry-After`).
 - **Single user** — no auth, sessions live in browser IndexedDB. Fine for
   personal use; not production.
-- **Role detection is heuristic** and will miss edge cases (e.g. Chaos Warp
-  isn't counted as removal because it shuffles rather than destroys).
 
 ## Roadmap
 

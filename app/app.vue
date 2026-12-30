@@ -1,10 +1,18 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
+import { deleteCaches } from "~/utils/storage";
 
-// Frees the space taken by the first version of the image cache, which browsers
-// count as about 7 MB per card (see CardImage.vue). Safe to remove after 2027.
+// Frees the space taken by caches of older versions. Safe to remove after 2027.
+//  - "scryfall-images": stored without CORS, which browsers count as about 7 MB
+//    per card (see CardImage.vue)
+//  - "scryfall-cards-json" and the Scryfall entries of IndexedDB: replaced by the
+//    card file (see stores/cards.ts)
 onMounted(() => {
-  if ("caches" in window) void caches.delete("scryfall-images");
+  if ("caches" in window) {
+    void caches.delete("scryfall-images");
+    void caches.delete("scryfall-cards-json");
+  }
+  void deleteCaches("scryfall-");
 });
 </script>
 

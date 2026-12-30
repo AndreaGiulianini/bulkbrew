@@ -44,9 +44,7 @@ onMounted(async () => {
   }
   await collection.load();
   if (!deck.edhrec) await deck.fetchRecs();
-  // Last, because the page is already usable: stats, groups and images update as
-  // the data lands.
-  await deck.resolveDeckCards().catch((err) => handleError("Loading card data", err));
+  await deck.loadCards().catch((err) => handleError("Loading card data", err));
 });
 
 const commanderOwned = computed(() => deck.session?.cards[0]?.fromCollection !== false);
@@ -139,29 +137,14 @@ function inDeck(name: string): boolean {
   return deck.deckNames.has(cardKey(name));
 }
 
-// Card data for the commander's EDHREC recommendations, needed before filling the
-// deck. Scoped to that pool (bounded at ~1 500 names) rather than the whole owned
-// collection, so this stays cheap even on a 40 K-card library. Step 4 / 4.5 of
-// autofill naturally falls through to "owned cards with Scryfall data", which
-// after this pass equals "owned cards that EDHREC recommends for this commander"
-// — exactly the filler pool we want.
-async function resolveRecs() {
-  const names = new Set<string>();
-  for (const list of deck.edhrec?.container?.json_dict?.cardlists ?? []) {
-    for (const cv of list.cardviews) names.add(cv.name);
-  }
-  await collection.resolveNames(Array.from(names));
-}
-
 const autoFillStage = ref<"build" | "save" | "done">("build");
 async function autoFill() {
   autoFillStage.value = "build";
   autoFilling.value = true;
   actionError.value = null;
   try {
-    await resolveRecs();
+    await deck.loadCards();
     deck.autoFillFromCollection();
-    await deck.resolveDeckCards();
     autoFillStage.value = "save";
     await deck.save();
     autoFillStage.value = "done";
@@ -179,9 +162,8 @@ async function setDeckSource(fillMissing: boolean) {
   autoFilling.value = true;
   actionError.value = null;
   try {
-    await resolveRecs();
+    await deck.loadCards();
     deck.rebuildDeck();
-    await deck.resolveDeckCards();
     autoFillStage.value = "save";
     await deck.save();
     autoFillStage.value = "done";
@@ -277,14 +259,6 @@ function clearDeck() {
             >
               <span>⚡</span>
               <span v-if="!autoFilling">Auto-fill</span>
-              <span
-                v-else-if="collection.resolveProgress"
-                class="tabular-nums"
-              >
-                Resolving
-                {{ collection.resolveProgress.loaded.toLocaleString() }} /
-                {{ collection.resolveProgress.total.toLocaleString() }}
-              </span>
               <span v-else>Filling…</span>
             </button>
             <button

@@ -1,41 +1,26 @@
 import Papa from "papaparse";
 import { defineStore } from "pinia";
 import { parseDeckList } from "~/utils/deck-import";
-import {
-  fetchCommanderCatalog,
-  resolveIdentifiers,
-  type ScryfallIdentifier,
-} from "~/utils/scryfall";
+import { fetchCards, type ScryfallIdentifier } from "~/utils/scryfall";
 import { cardKey } from "~/utils/slug";
 import { loadDoc, saveDoc } from "~/utils/storage";
-import type { CollectionCard, CollectionEntry, ScryfallCard } from "~~/shared/types";
+import type { Card } from "~~/shared/card";
+import type { CollectionCard, CollectionEntry } from "~~/shared/types";
+import { useCardsStore } from "./cards";
 
 const COLLECTION_KEY = "collection:v1";
 
-// Surfaced to the UI so pages that trigger the deferred Scryfall resolve
-// (commander picker, deck builder) can show a "X / Y resolved" bar instead
-// of a generic spinner. Set to null when no resolve is in flight.
-export interface ResolveProgress {
-  loaded: number;
-  total: number;
-}
-
-// Maps and sets of cards by name use `cardKey(name)` as their key.
 interface State {
   cards: CollectionCard[];
-  scryfallByName: Map<string, ScryfallCard>;
   loading: boolean;
   error: string | null;
-  resolveProgress: ResolveProgress | null;
 }
 
 export const useCollectionStore = defineStore("collection", {
   state: (): State => ({
     cards: [],
-    scryfallByName: new Map(),
     loading: false,
     error: null,
-    resolveProgress: null,
   }),
 
   getters: {
@@ -44,16 +29,24 @@ export const useCollectionStore = defineStore("collection", {
     nameSet(s): Set<string> {
       return new Set(s.cards.map((c) => cardKey(c.name)));
     },
+    // The owned cards that can be your commander, the most popular first. Empty
+    // until the card file is loaded.
+    commanders(): Card[] {
+      return useCardsStore()
+        .commanders.filter((c) => this.nameSet.has(cardKey(c.name)))
+        .map((c) => ({ ...c, id: this.ownedByName.get(cardKey(c.name))?.scryfallId || c.id }));
+    },
     // One entry per card name: printings are added together, so `quantity` is
     // the total owned (basic lands usually come from many sets).
     ownedByName(s): Map<string, CollectionCard> {
+      const cards = useCardsStore();
       const m = new Map<string, CollectionCard>();
       for (const c of s.cards) {
         const key = cardKey(c.name);
         const same = m.get(key);
         m.set(key, {
           ...c,
-          scryfallId: same?.scryfallId || c.scryfallId || (s.scryfallByName.get(key)?.id ?? ""),
+          scryfallId: same?.scryfallId || c.scryfallId || (cards.find(key)?.id ?? ""),
           quantity: (same?.quantity ?? 0) + c.quantity,
           copies: [...(same?.copies ?? []), ...c.copies],
         });
@@ -63,9 +56,7 @@ export const useCollectionStore = defineStore("collection", {
   },
 
   actions: {
-    // Load the raw collection from IDB. No Scryfall traffic — pages that
-    // need card metadata call `resolveCommanders` / `resolveNames` /
-    // `resolveMissingIds` to fetch only what they actually display.
+    // Only what the user imported. Card data comes from the cards store.
     async load() {
       if (this.cards.length) return;
       await this.reload();
@@ -77,7 +68,6 @@ export const useCollectionStore = defineStore("collection", {
       try {
         const stored = await loadDoc<CollectionCard[]>("collection", COLLECTION_KEY);
         this.cards = stored ?? [];
-        this.scryfallByName = new Map();
       } catch (err) {
         this.error = err instanceof Error ? err.message : String(err);
       } finally {
@@ -132,133 +122,40 @@ export const useCollectionStore = defineStore("collection", {
 
       await saveDoc("collection", COLLECTION_KEY, parsed.cards);
       this.cards = parsed.cards;
-      this.scryfallByName = new Map();
       return { imported: parsed.cards.length, notFound: parsed.notFound };
     },
 
     // Finds the Scryfall ID, and so the image, of cards imported without one:
-    // Moxfield cards by their exact printing, plain-text cards by name. Resolves
-    // to false when Scryfall didn't answer for some of them.
+    // plain-text cards by name in the card file, Moxfield cards by asking Scryfall
+    // for their exact printing. Resolves to false when an answer didn't arrive.
     async resolveMissingIds(cards: CollectionCard[]): Promise<boolean> {
-      const pending = cards
-        .filter((c) => !c.scryfallId)
-        .map((card) => ({ card, identifier: printingOf(card) ?? { name: card.name } }));
+      const pending = cards.filter((c) => !c.scryfallId);
       if (!pending.length) return true;
-      const { data, failed } = await resolveIdentifiers(pending.map((p) => p.identifier));
-
-      const idByKey = new Map<string, string>();
-      for (const sc of data) {
-        idByKey.set(cardKey(sc.name), sc.id);
-        idByKey.set(`${sc.set}/${sc.collector_number}`, sc.id);
+      const cardData = useCardsStore();
+      try {
+        await cardData.load(pending.filter((c) => !printingOf(c)).map((c) => c.name));
+      } catch {
+        return false;
       }
+      const { data, failed } = await fetchCards(
+        pending.map(printingOf).filter((printing) => printing !== null),
+      );
+      const idByPrinting = new Map(data.map((sc) => [`${sc.set}/${sc.collector_number}`, sc.id]));
+      const unanswered = new Set(failed.map((f) => `${f.set}/${f.collector_number}`));
+
       let mutated = false;
-      for (const { card, identifier } of pending) {
-        const id = idByKey.get(
-          identifier.set ? `${identifier.set}/${identifier.collector_number}` : cardKey(card.name),
-        );
+      for (const card of pending) {
+        const printing = printingOf(card);
+        const key = printing && `${printing.set}/${printing.collector_number}`;
+        if (key && unanswered.has(key)) continue;
+        // A printing Scryfall doesn't know still gets the image of the card
+        const id = (key && idByPrinting.get(key)) || cardData.find(card.name)?.id;
         if (!id) continue;
         setScryfallId(card, id);
         mutated = true;
       }
       if (mutated) await saveDoc("collection", COLLECTION_KEY, this.cards);
       return !failed.length;
-    },
-
-    // Resolve a specific subset of cards by name against Scryfall. Used by
-    // pages that only need a slice of the collection enriched (e.g. /build
-    // resolves just the deck cards on mount) and by autofill when it needs
-    // metadata for recommendation candidates. Dedupes against what's already in
-    // `scryfallByName` so we don't re-fetch anything.
-    async resolveNames(names: string[]) {
-      const needed = new Map<string, string>();
-      for (const name of names) {
-        const key = cardKey(name);
-        if (key && !this.scryfallByName.has(key)) needed.set(key, name);
-      }
-      if (!needed.size) return;
-      try {
-        const { data } = await resolveIdentifiers(
-          Array.from(needed.values(), (name) => ({ name })),
-          {
-            onProgress: (loaded, total) => {
-              this.resolveProgress = { loaded, total };
-            },
-          },
-        );
-        for (const sc of data) this.scryfallByName.set(cardKey(sc.name), sc);
-      } finally {
-        this.resolveProgress = null;
-      }
-
-      // Save the IDs found on plain-text cards. Moxfield cards are left to
-      // `resolveMissingIds`, which finds the printing the user owns.
-      let mutated = false;
-      for (const card of this.cards) {
-        if (card.scryfallId || printingOf(card)) continue;
-        const sc = this.getScryfall(card.name);
-        if (!sc) continue;
-        setScryfallId(card, sc.id);
-        mutated = true;
-      }
-      if (mutated) await saveDoc("collection", COLLECTION_KEY, this.cards);
-    },
-
-    // Intersect the user's collection with Scryfall's global commander
-    // catalog to produce the commander picker list — without enriching the
-    // entire collection. The catalog is shared across all users and cached
-    // for 7 days, so the typical page load is a pure local Set intersection.
-    //
-    // Populates `scryfallByName` only for commander hits and patches any
-    // missing `scryfallId` on the matching CollectionCards (so future
-    // /build navigations for those decks have IDs for their image URLs).
-    // `complete` is false when Scryfall sent only part of the catalog.
-    async resolveCommanders(): Promise<{
-      commanders: Array<CollectionCard & { scryfall: ScryfallCard }>;
-      complete: boolean;
-    }> {
-      if (!this.cards.length) return { commanders: [], complete: true };
-      const { cards: catalog, complete } = await fetchCommanderCatalog();
-
-      const byName = new Map<string, ScryfallCard>();
-      for (const c of catalog) {
-        if (c.name) byName.set(cardKey(c.name), c);
-      }
-
-      // Dedupe by card: a user may own two printings of the
-      // same legendary (e.g. a ManaBox CSV with one row per printing).
-      // There's still only ONE commander to pick, so keep the first
-      // CollectionCard we hit and merge total-copy quantities across the
-      // rest so the UI can show "xN across N printings" if it ever wants.
-      const byId = new Map<string, CollectionCard & { scryfall: ScryfallCard }>();
-      let mutated = false;
-      for (const card of this.cards) {
-        const key = cardKey(card.name);
-        const sc = byName.get(key);
-        if (!sc) continue;
-        this.scryfallByName.set(key, sc);
-        if (!card.scryfallId && !printingOf(card)) {
-          setScryfallId(card, sc.id);
-          mutated = true;
-        }
-        const existing = byId.get(sc.id);
-        if (existing) {
-          // Keep the first printing's identity but roll up quantities so
-          // the grid shows total owned count across printings.
-          existing.quantity += card.quantity;
-          existing.copies = [...existing.copies, ...card.copies];
-        } else {
-          byId.set(sc.id, { ...card, scryfallId: card.scryfallId || sc.id, scryfall: sc });
-        }
-      }
-      if (mutated) {
-        await saveDoc("collection", COLLECTION_KEY, this.cards);
-      }
-      const commanders = Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
-      return { commanders, complete };
-    },
-
-    getScryfall(name: string): ScryfallCard | undefined {
-      return this.scryfallByName.get(cardKey(name));
     },
 
     isOwned(name: string): boolean {
