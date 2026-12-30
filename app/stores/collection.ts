@@ -165,6 +165,8 @@ export const useCollectionStore = defineStore("collection", {
     // For EDHREC commander names, where "A // B" is a pair of partners and not
     // a double-faced card: both must be owned.
     isCommanderOwned(name: string): boolean {
+      // "A // B" is either one card with two faces or a pair of partners
+      if (useCardsStore().find(name)?.name === name) return this.isOwned(name);
       return name.split(" // ").every((partner) => this.isOwned(partner));
     },
 
