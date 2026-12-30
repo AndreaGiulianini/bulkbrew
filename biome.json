@@ -16,6 +16,7 @@
       "!.sessions",
       "!dist",
       "!package-lock.json",
+      "!app/assets/cards.json",
       "!**/*.md"
     ]
   },
