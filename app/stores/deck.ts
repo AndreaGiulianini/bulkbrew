@@ -509,7 +509,7 @@ export const useDeckStore = defineStore("deck", {
         // Overlay categories (cards also counted in the type-bucket above). Small
         // targets bias the filler toward commander-specific signature picks.
         gamechangers: 2,
-        highsynergycards: 3,
+        highliftcards: 3,
         topcards: 3,
       };
 
@@ -594,7 +594,7 @@ export const useDeckStore = defineStore("deck", {
 
       // Per-type caps derived from EDHREC's top-level composition. These bound
       // how many of each Scryfall type we'll include so the generic / overlay
-      // EDHREC categories (gamechangers, topcards, highsynergycards — most of
+      // EDHREC categories (gamechangers, topcards, highliftcards — most of
       // which happen to be artifacts) can't flood a non-artifact deck with 25+
       // mana rocks and utility artifacts.
       const typeCaps: Record<string, number> = {
@@ -788,7 +788,7 @@ export const useDeckStore = defineStore("deck", {
       // Step 3b: Spill any remaining owned EDHREC-recommended cards past per-category
       // targets. Cards suggested for this commander are always preferred over cards
       // that just have a good global edhrec_rank. Respects per-type caps so overlay
-      // tags (gamechangers / topcards / highsynergy — often dominated by artifacts)
+      // tags (gamechangers / topcards / highliftcards — often dominated by artifacts)
       // don't push a single type past its EDHREC-averaged count.
       if (nonLandAdded < nonLandBudget) {
         const spill: Array<{ cv: EdhrecCard; tag: string }> = [];

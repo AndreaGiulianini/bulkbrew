@@ -35,7 +35,7 @@ are flagged as missing so you know exactly what to buy.
 - **Auto-fill deckbuilder** — picks cards according to:
   - EDHREC's per-commander type composition (creatures, instants, artifacts…)
   - A **per-type cap** so overlay categories (game changers, top cards, high
-    synergy) can't flood the deck with mana rocks.
+    lift) can't flood the deck with mana rocks.
   - **Inclusion × synergy** blended score — user-tunable synergy weight.
   - **Role-deficit pass** — guarantees at least 8 ramp, 8 draw, 5 removal and
     2 wipes whenever your collection can cover them.
@@ -143,7 +143,7 @@ Implemented in `app/stores/deck.ts` (`_autoFillImpl`):
    non-basics if "Fill gaps" is on).
 3. **EDHREC non-land categories** — fill each category (`creatures`,
    `instants`, `sorceries`, `manaartifacts`, `utilityartifacts`,
-   `enchantments`, `planeswalkers`, `gamechangers`, `highsynergycards`,
+   `enchantments`, `planeswalkers`, `gamechangers`, `highliftcards`,
    `topcards`) up to its per-commander target, sorted by
    `inclusion + synergyWeight × synergy`.
 4. **Role-deficit pass** — for ramp / draw / removal / wipes in order,
