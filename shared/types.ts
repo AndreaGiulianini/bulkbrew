@@ -49,15 +49,6 @@ export interface AverageCard {
 export interface EdhrecPage {
   container: {
     json_dict?: {
-      card?: {
-        // Scryfall UUID. Used by /explore to seed the deck session
-        // without a separate Scryfall round-trip.
-        id?: string;
-        name: string;
-        image_uris?: string[][];
-        color_identity?: string[];
-        rank?: number;
-      };
       cardlists?: EdhrecCategory[];
     };
   };
@@ -140,10 +131,8 @@ export interface DeckSession {
   name: string;
   commanderName: string;
   commanderScryfallId?: string;
-  // Canonical EDHREC slug (e.g. "atraxa-praetors-voice"). When the session
-  // was started from a commander whose name doesn't slugify cleanly to
-  // EDHREC's URL — most commonly MDFCs picked from the explore page —
-  // this overrides the slug derived from `commanderName`.
+  // EDHREC slug, only on decks made with older versions. Newer ones derive it from
+  // `commanderName`.
   commanderSlug?: string;
   colorIdentity: string[];
   // The commander and the cards that are in whatever the user picks for the slots
@@ -153,32 +142,6 @@ export interface DeckSession {
   rules?: BuildRules;
   createdAt: string;
   updatedAt: string;
-}
-
-// A commander entry from EDHREC's top-list endpoints
-// (json.edhrec.com/pages/commanders/{year,month}.json), used by the
-// /explore page's search-and-pick UX. EDHREC's `id` is a Scryfall UUID,
-// so we can render the card image from the CDN without any Scryfall call.
-export interface TopCommander {
-  name: string;
-  slug: string;
-  scryfallId: string;
-  imageUrl?: string;
-  colorIdentity: string[];
-  inclusion: number;
-  rank: number;
-}
-
-// One row in the /match page's ranked output. `buildability` is the
-// inclusion-weighted % of the commander's typical 99-card deck the user
-// already owns; `ownedCount` / `topCount` is the human-readable variant
-// (count of top-99 EDHREC recs the user owns).
-export interface CommanderMatchResult {
-  commander: TopCommander;
-  buildability: number; // 0–100
-  ownedCount: number;
-  topCount: number; // typically 99, less for sparse commanders
-  owned: boolean;
 }
 
 export interface CategorizedRecs {

@@ -90,6 +90,11 @@ export default defineNuxtConfig({
   // needed.
   ssr: false,
   nitro: { preset: "vercel-static" },
+  // Pages that are now part of /commander
+  routeRules: {
+    "/explore": { redirect: "/commander" },
+    "/match": { redirect: "/commander" },
+  },
   app: {
     head: {
       title: "BulkBrew — MTG Commander decks from your collection",
@@ -100,7 +105,7 @@ export default defineNuxtConfig({
         {
           name: "description",
           content:
-            "Turn your bulk MTG collection into playable EDH decks. Picks commanders by EDHREC popularity and auto-fills around them.",
+            "Turn your bulk MTG collection into Commander decks. See which decks you are closest to, fill the gaps with cards you own, or see what to buy.",
         },
         // Open Graph — minimal card for link previews in Slack / iMessage / etc.
         { property: "og:type", content: "website" },
