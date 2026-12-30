@@ -15,10 +15,8 @@ const emit = defineEmits<{ remove: [] }>();
 const hovered = ref(false);
 
 // Small corner badge telling the user why this card is in their deck.
-// EDHREC picks are the on-theme ones the auto-filler pulled from the
-// commander's recommended lists; "filler" is anything that reached the
-// deck only because it was an owned castable card ranked by global
-// edhrec_rank. Commanders and manual adds aren't worth flagging.
+// EDHREC picks are recommended for the commander; "filler" is any other
+// playable card. Commanders and manual adds aren't worth flagging.
 const sourceBadge = computed(() => {
   if (props.source === "edhrec") {
     return {

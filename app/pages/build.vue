@@ -1,17 +1,16 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
+import { usePricesStore } from "~/stores/prices";
 import { cardKey } from "~/utils/slug";
 import type { EnrichedRec } from "~~/shared/types";
 
 const deck = useDeckStore();
 const collection = useCollectionStore();
+const prices = usePricesStore();
 const showExport = ref(false);
 const exportText = ref("");
-const saving = ref(false);
-const savedAt = ref<string | null>(null);
-const autoFilling = ref(false);
 const copiedAt = ref<string | null>(null);
 const view = ref<"deck" | "recs">("deck");
 const collapsedCategories = ref<Set<string>>(new Set());
@@ -43,7 +42,7 @@ onMounted(async () => {
     return;
   }
   await collection.load();
-  if (!deck.edhrec) await deck.fetchRecs();
+  if (!deck.edhrec) await deck.loadRecs();
   await deck.loadCards().catch((err) => handleError("Loading card data", err));
 });
 
@@ -91,17 +90,21 @@ function handleError(action: string, err: unknown) {
   actionError.value = `${action} failed: ${msg}`;
 }
 
-async function save() {
-  saving.value = true;
-  actionError.value = null;
-  try {
-    await deck.save();
-    savedAt.value = new Date().toLocaleTimeString();
-  } catch (err) {
-    handleError("Save", err);
-  } finally {
-    saving.value = false;
-  }
+// Every change is saved right away
+watch(
+  () => deck.session?.updatedAt,
+  () => deck.save().catch((err) => handleError("Saving the deck", err)),
+);
+
+// Prices of the cards to buy: one request when the deck opens or is built again
+watch(
+  () => [...deck.shoppingList, ...(deck.session?.slots ?? []).map((s) => s.ideal.name)],
+  (names) => prices.load(names),
+  { immediate: true },
+);
+
+function rebuildOldDeck() {
+  if (confirm("Build this deck again? Only the cards you added by hand stay.")) deck.build();
 }
 
 function doExport() {
@@ -136,65 +139,24 @@ function removeCard(name: string) {
 function inDeck(name: string): boolean {
   return deck.deckNames.has(cardKey(name));
 }
-
-const autoFillStage = ref<"build" | "save" | "done">("build");
-async function autoFill() {
-  autoFillStage.value = "build";
-  autoFilling.value = true;
-  actionError.value = null;
-  try {
-    await deck.loadCards();
-    deck.autoFillFromCollection();
-    autoFillStage.value = "save";
-    await deck.save();
-    autoFillStage.value = "done";
-  } catch (err) {
-    handleError("Auto-fill", err);
-  } finally {
-    autoFilling.value = false;
-  }
-}
-
-async function setDeckSource(fillMissing: boolean) {
-  if (deck.rules.fillMissing === fillMissing) return;
-  deck.setRules({ fillMissing });
-  autoFillStage.value = "build";
-  autoFilling.value = true;
-  actionError.value = null;
-  try {
-    await deck.loadCards();
-    deck.rebuildDeck();
-    autoFillStage.value = "save";
-    await deck.save();
-    autoFillStage.value = "done";
-  } catch (err) {
-    handleError("Rebuild", err);
-  } finally {
-    autoFilling.value = false;
-  }
-}
-
-function clearDeck() {
-  if (!confirm("Remove all non-commander cards?")) return;
-  deck.removeAllNonCommander();
-}
 </script>
 
 <template>
   <div v-if="!deck.session" class="text-neutral-400">No active session.</div>
   <div v-else class="space-y-4">
-    <!-- Commander + stats + actions bar -->
-    <div class="relative bg-linear-to-br from-neutral-900 via-neutral-900 to-neutral-950 border border-neutral-800 rounded-xl p-3 md:p-5 flex flex-col md:flex-row gap-4 md:gap-5 overflow-hidden">
+    <!-- On phones the stats go last, after the choice between Fill and Buy -->
+    <div class="grid gap-4 md:grid-cols-[auto_minmax(0,1fr)]">
+    <!-- Commander and actions -->
+    <div class="relative bg-linear-to-br from-neutral-900 via-neutral-900 to-neutral-950 border border-neutral-800 rounded-xl p-3 md:p-5 overflow-hidden">
       <!-- Color-identity glow backdrop -->
       <div
         class="pointer-events-none absolute -top-20 -left-20 w-64 h-64 rounded-full opacity-20 blur-3xl"
         :style="{ background: commanderGlow }"
       />
 
-      <!-- Top row on mobile: card + title side by side -->
-      <div class="flex gap-4 md:gap-5 md:contents">
+      <div class="flex gap-4 md:gap-5">
         <!-- Commander card -->
-        <div class="relative w-24 md:w-32 shrink-0">
+        <div class="relative w-24 md:w-32 shrink-0 self-start">
           <div
             class="absolute inset-[-3px] rounded-lg opacity-70"
             :style="{ background: commanderGlow, filter: 'blur(8px)' }"
@@ -241,9 +203,6 @@ function clearDeck() {
                 >C</span>
               </div>
             </div>
-            <div v-if="savedAt" class="text-[10px] text-emerald-500/70">
-              ✓ Saved {{ savedAt }}
-            </div>
           </div>
 
           <div v-if="actionError" class="text-rose-400 text-xs bg-rose-950/40 rounded-sm border border-rose-900/60 px-2.5 py-1.5 flex items-start gap-2">
@@ -253,59 +212,27 @@ function clearDeck() {
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button
-              :disabled="autoFilling || !deck.edhrec"
-              class="px-3 py-1.5 text-sm rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-semibold shadow-md shadow-emerald-900/40 inline-flex items-center gap-1.5 transition-colors"
-              @click="autoFill"
-            >
-              <span>⚡</span>
-              <span v-if="!autoFilling">Auto-fill</span>
-              <span v-else>Filling…</span>
-            </button>
-            <button
-              class="w-8 h-8 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-neutral-300 inline-flex items-center justify-center transition-colors"
-              title="Clear deck (remove all non-commander cards)"
-              aria-label="Clear deck"
-              @click="clearDeck"
-            >
-              <span aria-hidden="true">🗑</span>
-            </button>
-            <button
-              :disabled="saving"
-              class="w-8 h-8 rounded-lg bg-neutral-800 hover:bg-neutral-700 disabled:opacity-50 inline-flex items-center justify-center transition-colors"
-              title="Save session"
-              :aria-label="saving ? 'Saving session' : 'Save session'"
-              @click="save"
-            >
-              <span v-if="saving" class="text-xs" aria-hidden="true">…</span>
-              <span v-else aria-hidden="true">💾</span>
-            </button>
-            <button
-              class="w-8 h-8 rounded-lg bg-neutral-800 hover:bg-neutral-700 inline-flex items-center justify-center transition-colors relative"
-              :title="copiedAt ? `Copied at ${copiedAt}` : 'Copy decklist to clipboard'"
-              aria-label="Copy decklist to clipboard"
+              type="button"
+              class="px-3 py-1.5 text-sm rounded-lg bg-neutral-800 hover:bg-neutral-700 transition-colors"
               @click="copyDeck"
             >
-              <span aria-hidden="true">📋</span>
-              <span
-                v-if="copiedAt"
-                class="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-emerald-500 ring-2 ring-neutral-900"
-                aria-hidden="true"
-              />
+              {{ copiedAt ? "Copied" : "Copy decklist" }}
             </button>
             <button
-              class="w-8 h-8 rounded-lg bg-neutral-800 hover:bg-neutral-700 inline-flex items-center justify-center transition-colors"
-              title="Export decklist"
-              aria-label="Export decklist"
+              type="button"
+              class="px-3 py-1.5 text-sm rounded-lg bg-neutral-800 hover:bg-neutral-700 transition-colors"
               @click="doExport"
             >
-              <span aria-hidden="true">⇪</span>
+              Export
             </button>
           </div>
         </div>
       </div>
 
-      <!-- Stats panel with integrated progress ring (takes remaining width) -->
-      <div class="flex-1 min-w-0 md:border-l border-t md:border-t-0 border-neutral-800 pt-4 md:pt-0 md:pl-5 flex flex-col sm:flex-row gap-4 sm:gap-5 items-start">
+    </div>
+
+    <!-- Stats and progress ring -->
+    <div class="order-last md:order-none min-w-0 bg-neutral-900 border border-neutral-800 rounded-xl p-3 md:p-5 flex flex-col sm:flex-row gap-4 sm:gap-5 items-start">
         <!-- Progress ring -->
         <div
           class="relative w-24 h-24 shrink-0 flex items-center justify-center mx-auto sm:mx-0"
@@ -337,21 +264,26 @@ function clearDeck() {
 
         <!-- Stats -->
         <div class="flex-1 min-w-0 w-full space-y-2">
-          <DeckStats :stats="deck.stats" />
-          <!-- Source breakdown: EDHREC picks vs generic filler -->
+          <DeckStats
+            :stats="deck.stats"
+            :land-target="deck.rules.landTarget"
+            :role-targets="deck.roleTargets"
+          />
+          <!-- Source breakdown. Newer decks have the Fill or Buy panel instead -->
           <div
-            v-if="deck.sourceBreakdown.edhrec + deck.sourceBreakdown.filler > 0"
+            v-if="!deck.session.slots && deck.sourceBreakdown.edhrec > 0"
             class="flex flex-wrap items-center gap-2 text-[11px]"
             aria-label="Deck composition by source"
           >
             <span
               class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-950/60 text-emerald-300 ring-1 ring-emerald-700/50"
-              title="Cards the auto-filler pulled from this commander's EDHREC recommendations"
+              title="Cards EDHREC recommends for this commander"
             >
               <span aria-hidden="true">★</span>
               <span class="tabular-nums">{{ deck.sourceBreakdown.edhrec }} EDHREC</span>
             </span>
             <span
+              v-if="deck.sourceBreakdown.filler > 0"
               class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-amber-950/60 text-amber-300 ring-1 ring-amber-700/50"
               title="Cards added from your collection by global popularity (not on-theme recommendations)"
             >
@@ -367,151 +299,27 @@ function clearDeck() {
             </span>
           </div>
         </div>
-      </div>
     </div>
 
-    <!-- Build rules (always visible) -->
-    <section class="rounded-xl bg-linear-to-br from-neutral-900 to-neutral-950 border border-neutral-800 overflow-hidden">
-      <header class="flex items-center justify-between px-4 py-2.5 border-b border-neutral-800/80 bg-black/30">
-        <div class="flex items-center gap-2">
-          <span class="text-emerald-400 text-base">⚙</span>
-          <h3 class="text-sm font-semibold text-neutral-200 tracking-wide">Build rules</h3>
-          <span class="text-[10px] text-neutral-500 hidden md:inline">Applied on next auto-fill</span>
-        </div>
-        <button
-          class="text-[11px] px-2.5 py-1 rounded-md bg-neutral-800 hover:bg-neutral-700 text-neutral-300 transition-colors"
-          @click="deck.resetRulesFromEdhrec()"
-        >
-          ↺ Reset to EDHREC defaults
-        </button>
-      </header>
-
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px bg-neutral-800/70">
-        <!-- Land target -->
-        <div class="p-4 bg-neutral-900 space-y-2">
-          <div class="flex items-start justify-between">
-            <div>
-              <div class="text-[10px] uppercase tracking-[0.15em] text-emerald-400/80">Lands</div>
-              <div class="text-[10px] text-neutral-500">Target count</div>
-            </div>
-            <div class="text-3xl font-bold tabular-nums text-emerald-300 leading-none">
-              {{ deck.rules.landTarget }}
-            </div>
-          </div>
-          <input
-            type="range"
-            min="30"
-            max="42"
-            step="1"
-            class="w-full accent-emerald-500"
-            aria-label="Land target count"
-            :value="deck.rules.landTarget"
-            @input="deck.setRules({ landTarget: Number(($event.target as HTMLInputElement).value) })"
-          />
-          <div class="flex justify-between text-[10px] text-neutral-600 tabular-nums">
-            <span>30</span><span>36</span><span>42</span>
-          </div>
-        </div>
-
-        <!-- Synergy weight -->
-        <div class="p-4 bg-neutral-900 space-y-2">
-          <div class="flex items-start justify-between">
-            <div>
-              <div class="text-[10px] uppercase tracking-[0.15em] text-amber-400/80">Synergy</div>
-              <div class="text-[10px] text-neutral-500">Archetype bias</div>
-            </div>
-            <div class="text-3xl font-bold tabular-nums text-amber-300 leading-none">
-              {{ Math.round(deck.rules.synergyWeight * 100) }}<span class="text-lg text-amber-500/70">%</span>
-            </div>
-          </div>
-          <input
-            type="range"
-            min="0"
-            max="100"
-            step="5"
-            class="w-full accent-amber-500"
-            aria-label="Synergy weight percentage"
-            :value="Math.round(deck.rules.synergyWeight * 100)"
-            @input="deck.setRules({ synergyWeight: Number(($event.target as HTMLInputElement).value) / 100 })"
-          />
-          <div class="flex justify-between text-[10px] text-neutral-600">
-            <span>Staples</span><span>On-theme</span>
-          </div>
-        </div>
-
-        <!-- Max CMC -->
-        <div class="p-4 bg-neutral-900 space-y-2">
-          <div class="flex items-start justify-between">
-            <div>
-              <div class="text-[10px] uppercase tracking-[0.15em] text-sky-400/80">Max CMC</div>
-              <div class="text-[10px] text-neutral-500">Skip pricier spells</div>
-            </div>
-            <div class="text-3xl font-bold tabular-nums text-sky-300 leading-none">
-              {{ deck.rules.maxCmc >= 10 ? "∞" : deck.rules.maxCmc }}
-            </div>
-          </div>
-          <input
-            type="range"
-            min="1"
-            max="10"
-            step="1"
-            class="w-full accent-sky-500"
-            aria-label="Maximum mana cost"
-            :value="deck.rules.maxCmc"
-            @input="deck.setRules({ maxCmc: Number(($event.target as HTMLInputElement).value) })"
-          />
-          <div class="flex justify-between text-[10px] text-neutral-600 tabular-nums">
-            <span>1</span><span>5</span><span>∞</span>
-          </div>
-        </div>
-
-        <!-- Deck source -->
-        <div class="p-4 bg-neutral-900 flex flex-col gap-2">
-          <div class="flex items-start justify-between">
-            <div>
-              <div class="text-[10px] uppercase tracking-[0.15em] text-rose-400/80">Deck source</div>
-              <div class="text-[10px] text-neutral-500">Where to pull cards from</div>
-            </div>
-          </div>
-          <div class="grid grid-cols-2 gap-1 rounded-lg bg-neutral-950 p-1 border border-neutral-800">
-            <button
-              type="button"
-              :disabled="autoFilling"
-              class="px-2 py-1.5 rounded-md text-[11px] font-semibold uppercase tracking-wide transition-colors disabled:opacity-60"
-              :class="
-                deck.rules.fillMissing
-                  ? 'bg-emerald-600/90 text-white shadow-[0_0_0_1px_rgba(112,162,136,0.6)]'
-                  : 'text-neutral-400 hover:text-neutral-200'
-              "
-              @click="setDeckSource(true)"
-            >
-              Fill gaps
-            </button>
-            <button
-              type="button"
-              :disabled="autoFilling"
-              class="px-2 py-1.5 rounded-md text-[11px] font-semibold uppercase tracking-wide transition-colors disabled:opacity-60"
-              :class="
-                !deck.rules.fillMissing
-                  ? 'bg-rose-600/90 text-white shadow-[0_0_0_1px_rgba(162,44,41,0.6)]'
-                  : 'text-neutral-400 hover:text-neutral-200'
-              "
-              @click="setDeckSource(false)"
-            >
-              Owned only
-            </button>
-          </div>
-          <div class="text-[10px] text-neutral-500 leading-snug">
-            <span v-if="deck.rules.fillMissing">
-              Adds missing lands/basics so the deck reaches 100.
-            </span>
-            <span v-else>
-              Uses only cards you own — the deck may stay under 100.
-            </span>
-          </div>
-        </div>
-      </div>
+    <FillOrBuy v-if="deck.session.slots && deck.deckSize > 1" class="md:col-span-2" />
+    <section
+      v-else-if="!deck.session.slots"
+      class="md:col-span-2 rounded-xl bg-neutral-900 border border-neutral-800 p-3 md:p-5 flex flex-wrap items-center justify-between gap-3 text-sm"
+    >
+      <p class="text-neutral-300">
+        This deck was made before you could choose between filling and buying the missing cards.
+      </p>
+      <button
+        type="button"
+        class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 font-semibold"
+        :disabled="!deck.edhrec"
+        @click="rebuildOldDeck"
+      >
+        Build it again
+      </button>
     </section>
+    </div>
+    <BuildOptions />
 
     <!-- View toggle -->
     <div class="flex gap-1 border-b border-neutral-800">
@@ -542,12 +350,12 @@ function clearDeck() {
     <!-- Deck grid view -->
     <section v-if="view === 'deck'" class="space-y-6">
       <div v-if="deck.deckSize === 1" class="text-neutral-500 text-sm py-8 text-center">
-        Empty deck. Click
+        Empty deck.
         <button
           class="text-emerald-400 hover:text-emerald-300 underline"
-          @click="autoFill"
+          @click="deck.build()"
         >
-          Auto-fill from collection
+          Build it from your collection
         </button>
         or browse
         <button
@@ -559,7 +367,7 @@ function clearDeck() {
       </div>
       <!-- Legend: explains the border colors + corner badges on each deck tile -->
       <div
-        v-else
+        v-else-if="!deck.session.slots"
         class="bg-neutral-900 border border-neutral-800 rounded-sm p-3 text-xs space-y-1.5"
       >
         <div class="text-neutral-500 uppercase tracking-wider text-[10px]">Legend</div>
@@ -593,7 +401,7 @@ function clearDeck() {
         </div>
       </div>
       <div
-        v-for="grp in deck.deckByType"
+        v-for="grp in deck.fixedByType"
         :key="grp.group"
         class="space-y-2"
       >
@@ -616,6 +424,23 @@ function clearDeck() {
             :removable="grp.group !== 'Commander'"
             @remove="removeCard(c.name)"
           />
+        </div>
+      </div>
+      <div v-if="deck.slotGroups.length" id="open-slots" class="space-y-4 scroll-mt-4">
+        <h2 class="text-lg font-semibold">Open slots</h2>
+        <div v-for="group in deck.slotGroups" :key="group.label" class="space-y-2">
+          <h3 class="text-sm font-semibold text-neutral-300">
+            {{ group.label }}
+            <span class="text-neutral-500 font-normal">({{ group.slots.length }})</span>
+          </h3>
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2">
+            <DeckSlotRow
+              v-for="slot in group.slots"
+              :key="slot.ideal.name"
+              :slot="slot"
+              @pick="deck.pickSlot(slot, $event)"
+            />
+          </div>
         </div>
       </div>
     </section>
@@ -776,13 +601,5 @@ function clearDeck() {
         </div>
       </div>
     </div>
-
-    <DeckBuildingOverlay
-      v-if="deck.session"
-      :show="autoFilling"
-      :commander-name="deck.session.commanderName"
-      :commander-scryfall-id="deck.session.commanderScryfallId"
-      :stage="autoFillStage"
-    />
   </div>
 </template>

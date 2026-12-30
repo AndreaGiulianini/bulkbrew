@@ -13,7 +13,6 @@ const pickingId = ref<string | null>(null);
 const pickError = ref<string | null>(null);
 const pickingName = ref("");
 const pickingScryfallId = ref<string | undefined>(undefined);
-const pickStage = ref<"recs" | "build" | "save" | "done">("recs");
 
 const loading = ref(false);
 const loadError = ref(false);
@@ -45,18 +44,9 @@ async function pick(c: Card) {
   pickingId.value = c.id;
   pickingName.value = c.name;
   pickingScryfallId.value = c.id;
-  pickStage.value = "recs";
   pickError.value = null;
   try {
-    deck.startSession({ name: c.name, scryfallId: c.id, colorIdentity: c.colors });
-    await deck.fetchRecs();
-    if (!deck.edhrec) throw new Error(deck.error ?? "EDHREC didn't answer.");
-    await deck.loadCards();
-    pickStage.value = "build";
-    deck.autoFillFromCollection();
-    pickStage.value = "save";
-    await deck.save();
-    pickStage.value = "done";
+    await deck.start({ name: c.name, scryfallId: c.id, colorIdentity: c.colors });
     await navigateTo("/build");
   } catch (err) {
     pickError.value = err instanceof Error ? err.message : String(err);
@@ -149,7 +139,6 @@ async function pick(c: Card) {
       :show="pickingId !== null"
       :commander-name="pickingName"
       :commander-scryfall-id="pickingScryfallId"
-      :stage="pickStage"
     />
   </div>
 </template>

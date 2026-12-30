@@ -39,6 +39,13 @@ export interface EdhrecCategory {
   cardviews: EdhrecCard[];
 }
 
+// One line of EDHREC's average deck for a commander. `type` is "Creature", "Land"…
+export interface AverageCard {
+  name: string;
+  quantity: number;
+  type: string;
+}
+
 export interface EdhrecPage {
   container: {
     json_dict?: {
@@ -80,7 +87,10 @@ export interface EdhrecPage {
 // commander's EDHREC recommendations" from "we picked it off your shelf
 // purely by global edhrec_rank". `source` answers that cleanly so the UI
 // can show which cards are on-theme vs just filler.
-export type DeckCardSource = "commander" | "edhrec" | "filler" | "manual";
+//
+// "substitute" and "filler" both replace a card the user doesn't own: the first does
+// the same job, the second is just playable.
+export type DeckCardSource = "commander" | "edhrec" | "substitute" | "filler" | "manual";
 
 export interface DeckCard {
   name: string;
@@ -90,6 +100,22 @@ export interface DeckCard {
   inclusion?: number;
   quantity?: number;
   source?: DeckCardSource;
+}
+
+// A slot of the deck whose best card the user doesn't own. They can fill it from
+// their collection or buy that card, and change their mind at any time.
+export interface DeckSlot {
+  ideal: { name: string; scryfallId?: string; inclusion: number };
+  // Missing when nothing in the collection fits
+  owned?: { name: string; scryfallId?: string; match: "good" | "filler" };
+  pick: SlotPick;
+}
+
+export type SlotPick = "fill" | "buy";
+
+export interface BuildRules {
+  landTarget: number;
+  maxManaValue: number;
 }
 
 export interface DeckStats {
@@ -120,7 +146,11 @@ export interface DeckSession {
   // this overrides the slug derived from `commanderName`.
   commanderSlug?: string;
   colorIdentity: string[];
+  // The commander and the cards that are in whatever the user picks for the slots
   cards: DeckCard[];
+  // Not there on decks made before Fill and Buy existed
+  slots?: DeckSlot[];
+  rules?: BuildRules;
   createdAt: string;
   updatedAt: string;
 }

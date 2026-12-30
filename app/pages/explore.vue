@@ -16,7 +16,6 @@ const loadingCatalog = ref(false);
 const pickingSlug = ref<string | null>(null);
 const pickingName = ref("");
 const pickingScryfallId = ref<string | undefined>(undefined);
-const pickStage = ref<"recs" | "build" | "save" | "done">("recs");
 const pickError = ref<string | null>(null);
 
 onMounted(async () => {
@@ -67,7 +66,6 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
   pickingSlug.value = input.slug;
   pickingName.value = input.name;
   pickingScryfallId.value = input.scryfallId;
-  pickStage.value = "recs";
   pickError.value = null;
 
   try {
@@ -84,26 +82,7 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
     pickingName.value = canonicalName;
     pickingScryfallId.value = scryfallId;
 
-    deck.startSession({
-      name: canonicalName,
-      scryfallId,
-      colorIdentity,
-      ownedInCollection: collection.isCommanderOwned(canonicalName),
-      slug: input.slug,
-    });
-    // Mirror commander.vue: fetchRecs uses session.commanderSlug, hits
-    // the just-cached EDHREC page (instant), and seeds the rules.
-    await deck.fetchRecs();
-
-    if (deck.edhrec) {
-      await deck.loadCards();
-      pickStage.value = "build";
-      deck.autoFillFromCollection();
-    }
-
-    pickStage.value = "save";
-    await deck.save();
-    pickStage.value = "done";
+    await deck.start({ name: canonicalName, scryfallId, colorIdentity, slug: input.slug });
     await navigateTo("/build");
   } catch (err) {
     pickError.value = err instanceof Error ? err.message : String(err);
@@ -221,7 +200,6 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
       :show="pickingSlug !== null"
       :commander-name="pickingName"
       :commander-scryfall-id="pickingScryfallId"
-      :stage="pickStage"
     />
   </div>
 </template>

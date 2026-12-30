@@ -19,6 +19,11 @@ export const useCardsStore = defineStore("cards", {
   state: (): State => ({ byName: markRaw(new Map()) }),
 
   getters: {
+    find:
+      (s) =>
+      (name: string): Card | undefined =>
+        s.byName.get(cardKey(name)),
+
     // Every card that can be your commander, the most popular first
     commanders: (s): Card[] =>
       Array.from(s.byName.values())
@@ -69,10 +74,6 @@ export const useCardsStore = defineStore("cards", {
           }),
         ),
       );
-    },
-
-    find(name: string): Card | undefined {
-      return this.byName.get(cardKey(name));
     },
   },
 });

@@ -7,24 +7,48 @@
 import { runWithConcurrency } from "~/utils/concurrency";
 import { fetchWithRetry } from "~/utils/http";
 import { readCache, writeCache } from "~/utils/storage";
-import type { EdhrecPage, TopCommander } from "~~/shared/types";
+import type { AverageCard, EdhrecPage, TopCommander } from "~~/shared/types";
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const RANKS_CONCURRENCY = 4;
 
-export async function getCommanderPage(slug: string): Promise<EdhrecPage | null> {
-  const cached = await readCache<EdhrecPage>("edhrec", slug, ONE_DAY_MS);
-  if (cached) return cached;
+// A page of json.edhrec.com. Some slugs, such as the ones of partner pairs, answer
+// with the address of the right page instead. Null when there is no page.
+async function getPage<T>(path: string): Promise<T | null> {
+  const get = (p: string) =>
+    fetchWithRetry<T & { redirect?: string }>(`https://json.edhrec.com/pages${p}.json`, {
+      retry: 1,
+      retryDelay: 500,
+    });
   try {
-    const data = await fetchWithRetry<EdhrecPage>(
-      `https://json.edhrec.com/pages/commanders/${slug}.json`,
-      { retry: 1, retryDelay: 500 },
-    );
-    await writeCache("edhrec", slug, data);
-    return data;
+    const page = await get(path);
+    return page.redirect ? await get(page.redirect) : page;
   } catch {
     return null;
   }
+}
+
+export async function getCommanderPage(slug: string): Promise<EdhrecPage | null> {
+  const cached = await readCache<EdhrecPage>("edhrec", slug, ONE_DAY_MS);
+  if (cached) return cached;
+  const page = await getPage<EdhrecPage>(`/commanders/${slug}`);
+  if (page) await writeCache("edhrec", slug, page);
+  return page;
+}
+
+// The average deck of a commander, without the commander: 99 cards.
+export async function getAverageDeck(slug: string): Promise<AverageCard[] | null> {
+  const cached = await readCache<AverageCard[]>("edhrec-average", slug, ONE_DAY_MS);
+  if (cached) return cached;
+  const page = await getPage<{ deck?: { cards?: Record<string, Array<[string, number]>> } }>(
+    `/average-decks/${slug}`,
+  );
+  if (!page?.deck?.cards) return null;
+  const cards = Object.entries(page.deck.cards).flatMap(([type, list]) =>
+    list.map(([name, quantity]) => ({ name, quantity, type })),
+  );
+  await writeCache("edhrec-average", slug, cards);
+  return cards;
 }
 
 // EDHREC's top-list endpoints. Each returns ~100 commanders by inclusion
@@ -202,21 +226,4 @@ async function fetchTopBucket(slug: string): Promise<TopCommander[] | null> {
   } catch {
     return null;
   }
-}
-
-export async function resolveCommanderRanks(
-  slugs: string[],
-): Promise<Record<string, number | null>> {
-  const unique = Array.from(new Set(slugs.filter((s) => typeof s === "string" && s)));
-  if (!unique.length) return {};
-  const ranks = await runWithConcurrency(unique, RANKS_CONCURRENCY, async (slug) => {
-    const page = await getCommanderPage(slug);
-    return page?.container?.json_dict?.card?.rank ?? null;
-  });
-  const out: Record<string, number | null> = {};
-  for (let i = 0; i < unique.length; i++) {
-    // biome-ignore lint/style/noNonNullAssertion: parallel arrays
-    out[unique[i]!] = ranks[i] ?? null;
-  }
-  return out;
 }

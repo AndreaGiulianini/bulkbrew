@@ -21,8 +21,9 @@ onMounted(async () => {
   await Promise.all([sessions.refresh(), collection.load()]);
 });
 
-function cardCount(session: DeckSession): number {
-  return session.cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
+function cardCount({ cards, slots = [] }: DeckSession): number {
+  const fixed = cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
+  return fixed + slots.filter((s) => s.pick === "buy" || s.owned).length;
 }
 
 async function open(sessionId: string) {
@@ -127,8 +128,8 @@ async function importCollection() {
         </li>
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
           <div class="text-sky-400 text-xs uppercase tracking-wider">3. Build</div>
-          <div class="text-neutral-200 font-medium mt-0.5">Auto-fill &amp; refine</div>
-          <div class="text-neutral-500 text-xs mt-1">Tune land count, synergy, CMC, and see exactly what's missing.</div>
+          <div class="text-neutral-200 font-medium mt-0.5">Fill or buy</div>
+          <div class="text-neutral-500 text-xs mt-1">Fill the gaps from your bulk and play, or see what to buy and what it costs.</div>
         </li>
       </ol>
     </section>
@@ -241,7 +242,7 @@ async function importCollection() {
           <h2 class="font-semibold text-neutral-100 text-lg">Build a deck</h2>
           <p class="text-xs text-neutral-400 mt-1">
             <span v-if="collection.count">
-              Pick a commander from your collection. BulkBrew auto-fills the
+              Pick a commander from your collection. BulkBrew builds the
               rest using EDHREC's per-commander averages.
             </span>
             <span v-else>

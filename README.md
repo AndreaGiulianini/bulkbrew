@@ -2,12 +2,10 @@
 
 **Turn your bulk cards into Commander decks.**
 
-BulkBrew reads your MTG card collection and builds playable EDH decks around
-any commander you own. It uses [EDHREC](https://edhrec.com)'s per-commander
-averages to get the mana base, curve and type mix right, a functional-role
-pass to guarantee ramp / draw / removal / wipes, and
-[Scryfall](https://scryfall.com)'s card data. Cards you don't own are flagged
-as missing so you know exactly what to buy.
+BulkBrew reads your MTG card collection and builds a Commander deck out of it.
+It starts from [EDHREC](https://edhrec.com)'s average deck for the commander, puts in
+the cards you own, and for each missing one lets you choose: **Fill** the slot with a
+card from your bulk and play today, or **Buy** the card.
 
 ---
 
@@ -31,29 +29,23 @@ as missing so you know exactly what to buy.
   ranks them by buildability %. Streams results as it scores so the top
   picks appear within seconds; cached per-collection for 1 day so re-runs
   are instant. Click any result to start a deck — owned or not.
-- **Auto-fill deckbuilder** — picks cards according to:
-  - EDHREC's per-commander type composition (creatures, instants, artifacts…)
-  - A **per-type cap** so overlay categories (game changers, top cards, high
-    lift) can't flood the deck with mana rocks.
-  - **Inclusion × synergy** blended score — user-tunable synergy weight.
-  - **Role-deficit pass** — guarantees at least 8 ramp, 8 draw, 5 removal and
-    2 wipes whenever your collection can cover them.
-  - **Curve awareness** — a small bonus nudges picks toward EDHREC's target
-    mana curve for that commander.
-  - Respects castability (color identity, no `{C}` pips in a non-colorless
-    deck) and an adjustable **max CMC**.
-- **Build rules panel** — live sliders/toggles for land target, synergy
-  weight, max CMC, and fill-gaps vs. owned-only. Changes to the deck-source
-  toggle rebuild the deck immediately.
-- **Deck view** — grouped by type, with per-card borders marking *owned*
-  (emerald) vs *missing* (rose). Hover any card for a larger preview.
-- **Recommendations tab** — collapsible EDHREC categories, per-card
-  *owned/missing* and *in-deck* badges, purchase advice (staple / high-synergy
-  / substitutable) for cards you don't own.
-- **Stats** — deck-size progress ring, type counts, functional-roles strip,
-  mana curve histogram, color-identity source bar.
-- **Export** — one-click `📋 Copy decklist` (Moxfield / MTGO / Arena
-  compatible text format).
+- **Fill or Buy** (`/build`) — the deck opens with the recommended cards you own.
+  The missing ones are slots, grouped by job (ramp, card draw, removal, lands…):
+  - **Fill** puts in the closest card you own, marked as a *good substitute* when it
+    does the same job and as a *filler* when it's only playable. When nothing fits,
+    the slot stays empty and you see it.
+  - **Buy** shows the ideal card with its price and how many decks play it, plus a
+    shopping list to copy.
+  - Mix them: switch single slots, or buy only the 10 most useful cards.
+- **Options** — number of lands and highest mana value. Rebuilding keeps the cards you
+  added by hand.
+- **Recommendations tab** — collapsible EDHREC categories, per-card *owned/missing*
+  and *in-deck* badges, one click to add or remove a card. In a full deck, a card you
+  add takes the place of the least useful slot.
+- **Stats** — deck-size progress ring, type counts, functional roles next to those of
+  the average deck, mana curve histogram, color-identity source bar.
+- **Export** — one-click `Copy decklist` (Moxfield / MTGO / Arena compatible text
+  format).
 - **Sessions** — auto-saved to IndexedDB, reloadable from the homepage.
 - **Offline support (PWA)** — service worker precaches the app shell and
   permanently caches every card image you've seen (`cards.scryfall.io` URLs
@@ -80,9 +72,10 @@ with its type, mana value, colors and roles from Scryfall's
 [bulk files](https://scryfall.com/docs/api/bulk-data), plus the EDHREC rank of the
 commanders. The file is not in the repo and is as old as the last deploy.
 
-**Calls from the browser**: EDHREC for the recommendations, and Scryfall only for
-what the file can't answer, which is cards released after the last deploy and the
-exact printings of a Moxfield export. Two layers of caching:
+**Calls from the browser**: opening a new deck takes two EDHREC pages (recommendations
+and average deck) and one Scryfall request for today's prices. Scryfall also answers for
+cards released after the last deploy and for the exact printings of a Moxfield export.
+Prices are never stored. Two layers of caching:
 
 - **App layer** — IndexedDB via `app/utils/storage.ts`: EDHREC pages and
   top-commanders lists 1 day. Opportunistic sweep evicts entries older than 30 days.
@@ -139,35 +132,22 @@ traffic — only CDN bandwidth counts, and the bundle is small.
 There is no runtime config — everything runs in the browser. The only
 persisted state lives in IndexedDB on your device.
 
-## How the auto-fill works
+## How a deck is built
 
-Implemented in `app/stores/deck.ts` (`_autoFillImpl`):
+`app/utils/deck-builder.ts` is a pure function, so changing an option rebuilds the deck
+instantly and without requests:
 
-1. **Owned EDHREC lands** — add owned non-basic lands EDHREC recommends for
-   this commander, up to the land target.
-2. **Reserve land slots** — reserve the remaining lands so the non-land
-   budget can't crowd them out (filled later by basics or by missing
-   non-basics if "Fill gaps" is on).
-3. **EDHREC non-land categories** — fill each category (`creatures`,
-   `instants`, `sorceries`, `manaartifacts`, `utilityartifacts`,
-   `enchantments`, `planeswalkers`, `gamechangers`, `highliftcards`,
-   `topcards`) up to its per-commander target, sorted by
-   `inclusion + synergyWeight × synergy`.
-4. **Role-deficit pass** — for ramp / draw / removal / wipes in order,
-   pull EDHREC-recommended owned cards that satisfy the role until the
-   target (8 / 8 / 5 / 2) is met, respecting existing type caps.
-5. **Spill** — any remaining owned EDHREC-recommended cards past per-category
-   targets, still respecting per-type caps.
-6. **Generic fallback** — any owned non-land card sorted by global
-   `edhrec_rank`, respecting type caps. A second pass without caps runs
-   if the budget still isn't full.
-7. **Owned basics** — pad with owned basic lands up to the land target.
-8. If **"Fill gaps"** is on: top off with missing EDHREC non-basic lands,
-   then with basics regardless of ownership (both marked as *missing*).
-
-Note: the auto-fill never invents non-land cards you don't own. If your
-collection lacks playable spells in the commander's color identity, the
-deck stops short of 100 — the recommendations panel surfaces the gap.
+1. **The ideal deck** is EDHREC's average deck for the commander, fitted to the number
+   of lands and to the highest mana value. Without an average deck, it comes from the
+   recommendations and the type counts on the commander's page.
+2. **Cards you own** go in. Then other owned cards that EDHREC recommends for the
+   commander replace missing ones when they do a similar job (same role, same type,
+   close mana value, and how many decks play them).
+3. **What is still missing becomes a slot**, with the ideal card to buy and the closest
+   card in your collection. A substitute is *good* when it shares a role with the ideal
+   card, or its creature type when the deck is built around that type.
+4. **Basic lands** follow the proportions of the average deck. They are always
+   available: the page only tells you how many aren't in your list.
 
 The roles come from the community tags of [Scryfall Tagger](https://tagger.scryfall.com):
 `ramp`, `draw`, `spot-removal` and `counterspell` (removal), `sweeper` (wipe), each
@@ -184,9 +164,10 @@ deploy.
   legendaries (rank 500+) won't appear in the ranking. Cold-cache
   analysis takes ~50–60 s; subsequent runs are instant via a
   collection-fingerprint cache.
-- **Auto-fill doesn't pad non-land slots** with unowned cards. If your
-  collection is small, the deck won't reach 100 — see the recommendations
-  panel for what to buy.
+- **Prices are those of one printing**, in euros (Cardmarket) or, for browsers in US
+  English, in dollars (TCGplayer). Other printings may cost less.
+- **Decks with many copies of one card** (Rat Colony, Dragon's Approach…) are built
+  with a single copy.
 - **No retries with true backoff** on external APIs — `$fetch`'s `retry: 1`
   plus a short delay is "try twice, fail fast". A circuit breaker stops
   Scryfall batches after 2 consecutive failures (CORS-less 429s prevent
@@ -201,11 +182,7 @@ deploy.
 - [ ] Partner / Background pair support in `/explore` and `/match`
 - [ ] Deeper match scan (per-color top lists × N pages, ~3000 commanders)
       behind an opt-in toggle
-- [ ] Pad non-land slots with unowned EDHREC recs (marked as missing-to-buy)
-      so decks always reach 100
 - [ ] Retries with exponential backoff against Scryfall/EDHREC
-- [ ] Functional-roles sliders in the Build Rules panel
-- [ ] Per-commander curve targets as a hard bound, not just a tiebreaker
 - [ ] "Refresh data" button to bust both IndexedDB and service-worker caches
       for a single commander before TTL expiry
 

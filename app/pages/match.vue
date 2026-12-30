@@ -28,7 +28,6 @@ const displayLimit = ref(30);
 const pickingSlug = ref<string | null>(null);
 const pickingName = ref("");
 const pickingScryfallId = ref<string | undefined>(undefined);
-const pickStage = ref<"recs" | "build" | "save" | "done">("recs");
 const pickError = ref<string | null>(null);
 
 onMounted(async () => {
@@ -139,7 +138,6 @@ async function pickResult(r: CommanderMatchResult) {
   pickingSlug.value = r.commander.slug;
   pickingName.value = r.commander.name;
   pickingScryfallId.value = r.commander.scryfallId;
-  pickStage.value = "recs";
   pickError.value = null;
 
   try {
@@ -154,24 +152,7 @@ async function pickResult(r: CommanderMatchResult) {
     const scryfallId = card?.id ?? r.commander.scryfallId;
     const colorIdentity = card?.color_identity ?? [];
 
-    deck.startSession({
-      name: canonicalName,
-      scryfallId,
-      colorIdentity,
-      ownedInCollection: collection.isCommanderOwned(canonicalName),
-      slug: r.commander.slug,
-    });
-    await deck.fetchRecs();
-
-    if (deck.edhrec) {
-      await deck.loadCards();
-      pickStage.value = "build";
-      deck.autoFillFromCollection();
-    }
-
-    pickStage.value = "save";
-    await deck.save();
-    pickStage.value = "done";
+    await deck.start({ name: canonicalName, scryfallId, colorIdentity, slug: r.commander.slug });
     await navigateTo("/build");
   } catch (err) {
     pickError.value = err instanceof Error ? err.message : String(err);
@@ -323,7 +304,6 @@ async function pickResult(r: CommanderMatchResult) {
       :show="pickingSlug !== null"
       :commander-name="pickingName"
       :commander-scryfall-id="pickingScryfallId"
-      :stage="pickStage"
     />
   </div>
 </template>
