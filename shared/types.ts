@@ -1,3 +1,5 @@
+import type { CardRole } from "./card";
+
 export interface CollectionEntry {
   name: string;
   setCode: string;
@@ -17,34 +19,6 @@ export interface CollectionCard {
   scryfallId: string;
   quantity: number;
   copies: CollectionEntry[];
-}
-
-export interface ScryfallCard {
-  id: string;
-  oracle_id?: string;
-  name: string;
-  layout?: string;
-  mana_cost?: string;
-  cmc?: number;
-  type_line: string;
-  oracle_text?: string;
-  colors?: string[];
-  color_identity: string[];
-  image_uris?: { small?: string; normal?: string; large?: string; art_crop?: string };
-  card_faces?: Array<{
-    name: string;
-    mana_cost?: string;
-    type_line?: string;
-    oracle_text?: string;
-    image_uris?: { small?: string; normal?: string; large?: string };
-  }>;
-  legalities: Record<string, string>;
-  rarity: string;
-  set: string;
-  set_name: string;
-  collector_number: string;
-  prices?: Record<string, string | null>;
-  edhrec_rank?: number;
 }
 
 export interface EdhrecCard {
@@ -118,16 +92,6 @@ export interface DeckCard {
   source?: DeckCardSource;
 }
 
-export interface DeckRoles {
-  ramp: number;
-  draw: number;
-  removal: number;
-  wipe: number;
-  protection: number;
-  recursion: number;
-  tutor: number;
-}
-
 export interface DeckStats {
   total: number;
   lands: number;
@@ -142,7 +106,7 @@ export interface DeckStats {
   curve: number[];
   pips: { W: number; U: number; B: number; R: number; G: number; C: number };
   avgCmc: number;
-  roles: DeckRoles;
+  roles: Record<CardRole, number>;
 }
 
 export interface DeckSession {

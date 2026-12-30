@@ -28,7 +28,7 @@ const displayLimit = ref(30);
 const pickingSlug = ref<string | null>(null);
 const pickingName = ref("");
 const pickingScryfallId = ref<string | undefined>(undefined);
-const pickStage = ref<"recs" | "prepare" | "build" | "save" | "done">("recs");
+const pickStage = ref<"recs" | "build" | "save" | "done">("recs");
 const pickError = ref<string | null>(null);
 
 onMounted(async () => {
@@ -164,12 +164,7 @@ async function pickResult(r: CommanderMatchResult) {
     await deck.fetchRecs();
 
     if (deck.edhrec) {
-      pickStage.value = "prepare";
-      const recNames = new Set<string>();
-      for (const list of deck.edhrec.container?.json_dict?.cardlists ?? []) {
-        for (const cv of list.cardviews) recNames.add(cv.name);
-      }
-      await collection.resolveNames(Array.from(recNames));
+      await deck.loadCards();
       pickStage.value = "build";
       deck.autoFillFromCollection();
     }
@@ -329,8 +324,6 @@ async function pickResult(r: CommanderMatchResult) {
       :commander-name="pickingName"
       :commander-scryfall-id="pickingScryfallId"
       :stage="pickStage"
-      :prepare-loaded="collection.resolveProgress?.loaded"
-      :prepare-total="collection.resolveProgress?.total"
     />
   </div>
 </template>

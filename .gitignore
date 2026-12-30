@@ -8,6 +8,9 @@ node_modules/
 .vercel/
 dist
 
+# Made by scripts/build-cards.mjs
+app/assets/cards.json
+
 # Runtime data
 .cache/
 .sessions/

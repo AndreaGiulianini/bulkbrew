@@ -16,7 +16,7 @@ const loadingCatalog = ref(false);
 const pickingSlug = ref<string | null>(null);
 const pickingName = ref("");
 const pickingScryfallId = ref<string | undefined>(undefined);
-const pickStage = ref<"recs" | "prepare" | "build" | "save" | "done">("recs");
+const pickStage = ref<"recs" | "build" | "save" | "done">("recs");
 const pickError = ref<string | null>(null);
 
 onMounted(async () => {
@@ -96,15 +96,7 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
     await deck.fetchRecs();
 
     if (deck.edhrec) {
-      pickStage.value = "prepare";
-      // Just-in-time Scryfall enrichment, bounded by this commander's
-      // EDHREC pool — same approach as /commander, keeps autofill
-      // on-theme and avoids hammering Scryfall on a 40 K-card library.
-      const recNames = new Set<string>();
-      for (const list of deck.edhrec.container?.json_dict?.cardlists ?? []) {
-        for (const cv of list.cardviews) recNames.add(cv.name);
-      }
-      await collection.resolveNames(Array.from(recNames));
+      await deck.loadCards();
       pickStage.value = "build";
       deck.autoFillFromCollection();
     }
@@ -230,8 +222,6 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
       :commander-name="pickingName"
       :commander-scryfall-id="pickingScryfallId"
       :stage="pickStage"
-      :prepare-loaded="collection.resolveProgress?.loaded"
-      :prepare-total="collection.resolveProgress?.total"
     />
   </div>
 </template>
