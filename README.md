@@ -205,7 +205,7 @@ Plowshares, Doom Blade → removal. Blasphemous Act, Farewell → wipe.
 
 ## License
 
-No license yet. Treat as "all rights reserved" until I commit one.
+[MIT](LICENSE) © Andrea Giulianini. Use it, change it, share it.
 
 ## Credits
 
