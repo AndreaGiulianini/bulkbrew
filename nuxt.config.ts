@@ -26,9 +26,11 @@ export default defineNuxtConfig({
     manifest: false,
     generateSW: {
       // Precache the build output. Excluding maps to keep the precache
-      // lean — they're devtools-only and re-fetchable.
+      // lean — they're devtools-only and re-fetchable. 200.html and 404.html
+      // must stay out: Vercel answers 404 on their clean URLs (/200, /404), and
+      // one failed precache request stops the service worker from installing.
       globPatterns: ["**/*.{js,css,html,ico,png,svg,webmanifest}"],
-      globIgnores: ["**/node_modules/**", "**/sw.js", "**/workbox-*.js"],
+      globIgnores: ["**/node_modules/**", "**/sw.js", "**/workbox-*.js", "200.html", "404.html"],
       // SPA fallback so navigations to any route serve the cached shell.
       navigateFallback: "/",
       navigateFallbackDenylist: [/^\/api\//],
