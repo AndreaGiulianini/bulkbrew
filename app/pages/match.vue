@@ -21,7 +21,7 @@ const total = ref(0);
 const completed = ref(0);
 const analyzing = ref(false);
 const error = ref<string | null>(null);
-const stoppedEarly = ref(false);
+const partial = ref(false);
 const fromCache = ref(false);
 const displayLimit = ref(30);
 
@@ -44,7 +44,7 @@ async function analyze() {
   if (analyzing.value || !collection.cards.length) return;
   analyzing.value = true;
   error.value = null;
-  stoppedEarly.value = false;
+  partial.value = false;
   fromCache.value = false;
   results.value = [];
   completed.value = 0;
@@ -64,11 +64,12 @@ async function analyze() {
       return;
     }
 
-    const pool = await getColorBucketedTopCommanders(POOL_SIZE);
+    const { commanders: pool, complete } = await getColorBucketedTopCommanders(POOL_SIZE);
     if (!pool.length) {
       error.value = "Couldn't load EDHREC's top commander list. Check your connection.";
       return;
     }
+    partial.value = !complete;
     total.value = pool.length;
     const nameSet = collection.nameSet;
     let consecutiveFailures = 0;
@@ -78,17 +79,24 @@ async function analyze() {
       if (consecutiveFailures >= FAILURE_CIRCUIT_BREAK) {
         // Circuit-broken: count remaining items as completed for the
         // progress bar but skip the work to avoid hammering EDHREC.
+        partial.value = true;
         completed.value += 1;
         return;
       }
       const page = await getCommanderPage(commander.slug);
       if (!page) {
         consecutiveFailures += 1;
+        partial.value = true;
         completed.value += 1;
         return;
       }
       consecutiveFailures = 0;
-      const result = scoreCommander(commander, page, nameSet, collection.isOwned(commander.name));
+      const result = scoreCommander(
+        commander,
+        page,
+        nameSet,
+        collection.isCommanderOwned(commander.name),
+      );
       if (result) {
         collected.push(result);
         // Stream into the UI sorted descending. 500 small reactive updates
@@ -98,11 +106,9 @@ async function analyze() {
       completed.value += 1;
     });
 
-    if (consecutiveFailures >= FAILURE_CIRCUIT_BREAK) {
-      stoppedEarly.value = true;
-    }
-
-    if (results.value.length) {
+    // A partial ranking isn't cached: the next run adds what is missing, and the
+    // commanders already loaded come from the EDHREC page cache.
+    if (results.value.length && !partial.value) {
       await writeCache("match", cacheKey, results.value);
     }
   } catch (err) {
@@ -152,7 +158,7 @@ async function pickResult(r: CommanderMatchResult) {
       name: canonicalName,
       scryfallId,
       colorIdentity,
-      ownedInCollection: collection.isOwned(canonicalName),
+      ownedInCollection: collection.isCommanderOwned(canonicalName),
       slug: r.commander.slug,
     });
     await deck.fetchRecs();
@@ -242,11 +248,11 @@ async function pickResult(r: CommanderMatchResult) {
     <div v-if="error" class="text-rose-400 text-sm">{{ error }}</div>
     <div v-if="pickError" class="text-rose-400 text-sm">{{ pickError }}</div>
     <div
-      v-if="stoppedEarly"
+      v-if="partial && !analyzing"
       class="text-amber-300 text-xs bg-amber-950/40 ring-1 ring-amber-700/40 rounded-sm px-3 py-2"
     >
-      Stopped early — EDHREC seems to be rate-limiting or down. Showing the
-      partial result. Try again in a minute.
+      Partial result: EDHREC didn't answer for some commanders. Re-analyze in a
+      minute to add them.
     </div>
 
     <div

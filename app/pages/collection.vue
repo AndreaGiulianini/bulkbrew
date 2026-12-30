@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { useCollectionStore } from "~/stores/collection";
+import type { CollectionCard } from "~~/shared/types";
 
 const collection = useCollectionStore();
 const search = ref("");
@@ -16,6 +17,36 @@ const filtered = computed(() => {
   if (!q) return collection.cards.slice(0, 500);
   return collection.cards.filter((c) => c.name.toLowerCase().includes(q)).slice(0, 500);
 });
+
+// Moxfield and plain-text imports have no Scryfall IDs, and so no images. Look
+// up the cards on screen, once each; the IDs are saved with the collection.
+const resolving = ref(false);
+const incomplete = ref(false);
+const asked = new Set<CollectionCard>();
+
+async function resolveVisible() {
+  if (resolving.value || incomplete.value) return;
+  resolving.value = true;
+  try {
+    while (!incomplete.value) {
+      // Read again at every round: the search may have changed meanwhile.
+      const pending = filtered.value.filter((c) => !c.scryfallId && !asked.has(c));
+      if (!pending.length) break;
+      for (const c of pending) asked.add(c);
+      incomplete.value = !(await collection.resolveMissingIds(pending));
+    }
+  } finally {
+    resolving.value = false;
+  }
+}
+
+function retry() {
+  asked.clear();
+  incomplete.value = false;
+  resolveVisible();
+}
+
+watch(filtered, resolveVisible, { immediate: true });
 
 // Scryfall's human page lives at /card/<set>/<collector-number>. Every
 // ManaBox import carries those fields per copy, so we build the URL from
@@ -49,7 +80,11 @@ function scryfallUrl(card: (typeof collection.cards)[number]): string {
       <div class="text-xs text-neutral-500">
         Showing {{ filtered.length }}{{
           !search && collection.cards.length > 500 ? " (first 500, search to filter)" : ""
-        }}
+        }}<span v-if="resolving"> · loading images…</span>
+      </div>
+      <div v-if="incomplete" class="text-amber-300 text-xs">
+        Scryfall isn't answering, so some images are missing.
+        <button type="button" class="underline hover:text-amber-200" @click="retry">Try again</button>
       </div>
       <div
         v-if="filtered.length"
@@ -57,7 +92,7 @@ function scryfallUrl(card: (typeof collection.cards)[number]): string {
       >
         <a
           v-for="c in filtered"
-          :key="c.scryfallId"
+          :key="c.scryfallId || `${c.name}/${c.copies[0]?.setCode}/${c.copies[0]?.collectorNumber}`"
           :href="scryfallUrl(c)"
           target="_blank"
           rel="noopener noreferrer"

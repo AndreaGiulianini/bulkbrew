@@ -4,15 +4,17 @@
 // CORS-enabled (verified) so no proxy is needed.
 
 import { fetchWithRetry, sleep } from "~/utils/http";
+import { cardKey, frontFaceName } from "~/utils/slug";
 import { readCache, writeCache, writeCacheMany } from "~/utils/storage";
 import type { ScryfallCard } from "~~/shared/types";
 
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 75; // Scryfall's limit for /cards/collection identifiers
 // Scryfall allows 2 requests per second on /cards/collection, /cards/search
-// and /cards/named (https://scryfall.com/docs/api/rate-limits), so requests to
-// those endpoints are spaced 500 ms apart.
-const BATCH_COOLDOWN_MS = 500;
+// and /cards/named (https://scryfall.com/docs/api/rate-limits), then blocks the
+// client for a while.
+const REQUEST_GAP_MS = 500;
+const RETRY = { retry: 1, retryDelay: 1000 };
 // Stop issuing new Scryfall batches after this many back-to-back network
 // failures. Scryfall's 429 responses don't include CORS headers, which
 // means the browser refuses us the response entirely and our retry logic
@@ -31,67 +33,24 @@ export interface ScryfallIdentifier {
   collector_number?: string;
 }
 
-export async function getCardById(id: string): Promise<ScryfallCard | null> {
-  const cached = await readCache<ScryfallCard>("scryfall-card", `id:${id}`, ONE_WEEK_MS);
-  if (cached) return cached;
-  try {
-    const data = await fetchWithRetry<ScryfallCard>(`https://api.scryfall.com/cards/${id}`, {
-      retry: 1,
-      retryDelay: 300,
-    });
-    const writes: Array<{ namespace: string; key: string; value: ScryfallCard }> = [
-      { namespace: "scryfall-card", key: `id:${id}`, value: data },
-    ];
-    if (data.name) {
-      writes.push({
-        namespace: "scryfall-name",
-        key: `name:${data.name.toLowerCase()}`,
-        value: data,
-      });
-    }
-    await writeCacheMany(writes);
-    return data;
-  } catch {
-    return null;
-  }
-}
+// Every request takes its turn here: two pages can be loading at the same time
+// (e.g. /collection still resolving while the user opens /commander), and the
+// limit counts them together.
+let nextRequestAt = 0;
 
-export async function getCardByName(
-  name: string,
-  opts: { fuzzy?: boolean } = {},
-): Promise<ScryfallCard | null> {
-  const key = `name:${name.toLowerCase()}`;
-  const cached = await readCache<ScryfallCard>("scryfall-name", key, ONE_WEEK_MS);
-  if (cached) return cached;
-  const encoded = encodeURIComponent(name);
-  const urls = opts.fuzzy
-    ? [`https://api.scryfall.com/cards/named?fuzzy=${encoded}`]
-    : [
-        `https://api.scryfall.com/cards/named?exact=${encoded}`,
-        `https://api.scryfall.com/cards/named?fuzzy=${encoded}`,
-      ];
-  for (const url of urls) {
-    try {
-      const data = await fetchWithRetry<ScryfallCard>(url, { retry: 1, retryDelay: 300 });
-      const writes: Array<{ namespace: string; key: string; value: ScryfallCard }> = [
-        { namespace: "scryfall-name", key, value: data },
-      ];
-      if (data.id) {
-        writes.push({ namespace: "scryfall-card", key: `id:${data.id}`, value: data });
-      }
-      await writeCacheMany(writes);
-      return data;
-    } catch {
-      // try the next URL (exact → fuzzy fallback)
-    }
-  }
-  return null;
+async function waitForTurn(): Promise<void> {
+  const now = Date.now();
+  const turn = Math.max(now, nextRequestAt);
+  nextRequestAt = turn + REQUEST_GAP_MS;
+  if (turn > now) await sleep(turn - now);
 }
 
 // Batched lookup mirroring the old `/api/scryfall/collection` POST.
 // Cache-first; only un-cached identifiers hit Scryfall. Writes each result
 // under both `id:` and `name:` keys so future lookups hit regardless of which
-// identifier type they use.
+// identifier type they use. `failed` lists the identifiers Scryfall never
+// answered for, as opposed to the ones it doesn't know (`notFound`).
+//
 // Optional progress hook: called after each stage the resolver completes,
 // so callers can drive a determinate progress bar. `loaded` is the count
 // of identifiers that have either hit the cache or come back from a
@@ -103,9 +62,14 @@ export type OnResolveProgress = (loaded: number, total: number) => void;
 export async function resolveIdentifiers(
   identifiers: ScryfallIdentifier[],
   opts: { onProgress?: OnResolveProgress } = {},
-): Promise<{ data: ScryfallCard[]; notFound: ScryfallIdentifier[] }> {
+): Promise<{
+  data: ScryfallCard[];
+  notFound: ScryfallIdentifier[];
+  failed: ScryfallIdentifier[];
+}> {
   const results: ScryfallCard[] = [];
   const notFound: ScryfallIdentifier[] = [];
+  const failed: ScryfallIdentifier[] = [];
   const toFetch: ScryfallIdentifier[] = [];
   const total = identifiers.length;
 
@@ -113,11 +77,7 @@ export async function resolveIdentifiers(
     const cached = ident.id
       ? await readCache<ScryfallCard>("scryfall-card", `id:${ident.id}`, ONE_WEEK_MS)
       : ident.name
-        ? await readCache<ScryfallCard>(
-            "scryfall-name",
-            `name:${ident.name.toLowerCase()}`,
-            ONE_WEEK_MS,
-          )
+        ? await readCache<ScryfallCard>("scryfall-name", `name:${cardKey(ident.name)}`, ONE_WEEK_MS)
         : null;
     if (cached) {
       results.push(cached);
@@ -126,7 +86,10 @@ export async function resolveIdentifiers(
     // Accept any identifier shape Scryfall supports: {id}, {name}, or
     // {set, collector_number}. The last one is used by the Moxfield
     // importer and has no cache key, so it always falls through to fetch.
-    if (ident.id || ident.name || (ident.set && ident.collector_number)) {
+    if (ident.name) {
+      // Scryfall doesn't find "Front // Back" names here, only the front face.
+      toFetch.push({ name: frontFaceName(ident.name) });
+    } else if (ident.id || (ident.set && ident.collector_number)) {
       toFetch.push(ident);
     }
   }
@@ -141,13 +104,13 @@ export async function resolveIdentifiers(
     const batch = toFetch.slice(i, i + BATCH_SIZE);
     if (consecutiveFailures >= FAILURE_CIRCUIT_BREAK) {
       // We're almost certainly being rate-limited; bail on the remaining
-      // batches and let the caller report the gap via `notFound`.
-      notFound.push(...batch);
+      // batches and let the caller report the gap via `failed`.
+      failed.push(...batch);
       loaded += batch.length;
       opts.onProgress?.(loaded, total);
       continue;
     }
-    if (i > 0) await sleep(BATCH_COOLDOWN_MS);
+    await waitForTurn();
     try {
       const resp = await fetchWithRetry<{
         data: ScryfallCard[];
@@ -156,8 +119,7 @@ export async function resolveIdentifiers(
         method: "POST",
         body: { identifiers: batch },
         headers: { "Content-Type": "application/json" },
-        retry: 1,
-        retryDelay: 300,
+        ...RETRY,
       });
       consecutiveFailures = 0;
       const writes: Array<{ namespace: string; key: string; value: ScryfallCard }> = [];
@@ -166,7 +128,7 @@ export async function resolveIdentifiers(
         if (card.name) {
           writes.push({
             namespace: "scryfall-name",
-            key: `name:${card.name.toLowerCase()}`,
+            key: `name:${cardKey(card.name)}`,
             value: card,
           });
         }
@@ -178,7 +140,7 @@ export async function resolveIdentifiers(
       opts.onProgress?.(loaded, total);
     } catch {
       consecutiveFailures += 1;
-      notFound.push(...batch);
+      failed.push(...batch);
       loaded += batch.length;
       opts.onProgress?.(loaded, total);
       // A cool-down period longer than the normal batch gap gives the
@@ -187,24 +149,27 @@ export async function resolveIdentifiers(
     }
   }
 
-  return { data: results, notFound };
+  return { data: results, notFound, failed };
 }
 
 // Universal "list of cards eligible to be a commander" catalog. Not per-user:
-// it's Scryfall's global answer to `is:commander type:legendary type:creature`.
+// it's Scryfall's global answer to `is:commander`, which covers legendary
+// creatures, vehicles and spacecraft, and the planeswalkers that say they can be
+// your commander. Non-creature Backgrounds are left out: they only work next to
+// another commander.
 // We fetch + cache once (7-day TTL) and intersect locally with each user's
 // collection. Avoids a per-user full-collection enrichment round-trip on
 // the /commander page — the page only needs to know which OF the user's
 // names are commanders, and that's a local Set intersection once the
 // catalog is in memory.
 //
-// At ~4 000 legendary creatures across Magic's history, ~175 per Scryfall
-// page, this is ~23 paginated GETs on a cold cache. The 500 ms cooldown
-// keeps us under Scryfall's limit for /cards/search. Subsequent visits (same
-// user, same device, within 7 days) hit IndexedDB and skip the network
-// entirely.
-const COMMANDER_CATALOG_KEY = "all";
-const CATALOG_COOLDOWN_MS = 500;
+// At ~4 000 commanders across Magic's history, ~175 per Scryfall page, this is
+// ~23 paginated GETs on a cold cache. Subsequent visits (same user, same device,
+// within 7 days) hit IndexedDB and skip the network entirely.
+//
+// Change the key together with the query, so old cached lists are not reused.
+const COMMANDER_CATALOG_KEY = "v2";
+const COMMANDER_CATALOG_QUERY = "is:commander (type:creature or -type:background)";
 
 interface ScryfallSearchResponse {
   data: ScryfallCard[];
@@ -212,41 +177,40 @@ interface ScryfallSearchResponse {
   next_page?: string;
 }
 
-export async function fetchCommanderCatalog(): Promise<ScryfallCard[]> {
+// `complete` is false when a page failed: the caller gets what arrived, but it
+// isn't cached, so the next visit asks again.
+export async function fetchCommanderCatalog(): Promise<{
+  cards: ScryfallCard[];
+  complete: boolean;
+}> {
   const cached = await readCache<ScryfallCard[]>(
     "scryfall-commanders",
     COMMANDER_CATALOG_KEY,
     ONE_WEEK_MS,
   );
-  if (cached) return cached;
+  if (cached) return { cards: cached, complete: true };
 
   const all: ScryfallCard[] = [];
   let url: string | undefined =
-    "https://api.scryfall.com/cards/search?q=is%3Acommander+type%3Alegendary+type%3Acreature&unique=cards&order=edhrec";
+    `https://api.scryfall.com/cards/search?q=${encodeURIComponent(COMMANDER_CATALOG_QUERY)}&unique=cards&order=edhrec`;
+  let complete = true;
   let pages = 0;
   while (url) {
+    await waitForTurn();
     try {
-      const resp: ScryfallSearchResponse = await fetchWithRetry<ScryfallSearchResponse>(url, {
-        retry: 1,
-        retryDelay: 300,
-      });
+      const resp: ScryfallSearchResponse = await fetchWithRetry<ScryfallSearchResponse>(url, RETRY);
       all.push(...resp.data);
       url = resp.has_more ? resp.next_page : undefined;
       pages += 1;
       // Safety cap: Scryfall's commander pool grows over time; this keeps
       // us from a runaway loop if their API ever lied about `has_more`.
       if (pages > 40) break;
-      if (url) await sleep(CATALOG_COOLDOWN_MS);
     } catch {
-      // Bail out of pagination on any error; return whatever we have.
-      // Caller treats an empty array as "couldn't fetch, no candidates"
-      // which is better than throwing and leaving the page broken.
+      complete = false;
       break;
     }
   }
 
-  if (all.length) {
-    await writeCache("scryfall-commanders", COMMANDER_CATALOG_KEY, all);
-  }
-  return all;
+  if (complete) await writeCache("scryfall-commanders", COMMANDER_CATALOG_KEY, all);
+  return { cards: all, complete };
 }

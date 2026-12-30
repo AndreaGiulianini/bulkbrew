@@ -4,6 +4,7 @@
 // the UI); this module just turns one (commander page, name set) pair
 // into a buildability score.
 
+import { cardKey } from "~/utils/slug";
 import type { CommanderMatchResult, EdhrecPage, TopCommander } from "~~/shared/types";
 
 const BASIC_LAND_NAMES = new Set([
@@ -35,7 +36,7 @@ function flattenRecs(page: EdhrecPage): Array<{ name: string; inclusion: number 
     for (const cv of list.cardviews) {
       if (!cv.name) continue;
       const incl = cv.num_decks && cv.potential_decks ? cv.num_decks / cv.potential_decks : 0;
-      const key = cv.name.toLowerCase();
+      const key = cardKey(cv.name);
       const existing = byName.get(key);
       if (existing === undefined || incl > existing) byName.set(key, incl);
     }
@@ -51,7 +52,7 @@ function flattenRecs(page: EdhrecPage): Array<{ name: string; inclusion: number 
 // exclude basic lands explicitly: every collection has them, so they'd
 // add a flat ~5–10 points to every commander and obscure real signal.
 //
-// `nameSet` is a Set of lowercased card names from the user's collection
+// `nameSet` is a Set of card name keys (`cardKey`) from the user's collection
 // (matches the existing collection store getter shape).
 //
 // Returns null when the EDHREC page has no usable cardlists (rare — happens

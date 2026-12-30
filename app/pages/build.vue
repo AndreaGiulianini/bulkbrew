@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
+import { cardKey } from "~/utils/slug";
 import type { EnrichedRec } from "~~/shared/types";
 
 const deck = useDeckStore();
@@ -32,7 +33,7 @@ function collapseAllCategories() {
 
 function inDeckCount(recs: { name: string }[]): number {
   let n = 0;
-  for (const r of recs) if (deck.deckNames.has(r.name.toLowerCase())) n++;
+  for (const r of recs) if (deck.deckNames.has(cardKey(r.name))) n++;
   return n;
 }
 
@@ -43,11 +44,9 @@ onMounted(async () => {
   }
   await collection.load();
   if (!deck.edhrec) await deck.fetchRecs();
-  // One-time migration for saved decks from before DeckCards carried
-  // Scryfall IDs. No-op when every tile already has an ID. Runs in the
-  // background so the page is interactive immediately; tiles flip from
-  // the `/cards/named` fallback URL to the direct CDN URL as IDs land.
-  void deck.patchMissingScryfallIds();
+  // Last, because the page is already usable: stats, groups and images update as
+  // the data lands.
+  await deck.resolveDeckCards().catch((err) => handleError("Loading card data", err));
 });
 
 const commanderOwned = computed(() => deck.session?.cards[0]?.fromCollection !== false);
@@ -125,7 +124,7 @@ function addRec(category: string, rec: EnrichedRec) {
   deck.addCard({
     name: rec.name,
     category,
-    scryfallId: rec.ownedScryfallId,
+    scryfallId: rec.ownedScryfallId || rec.id,
     fromCollection: rec.owned,
     inclusion:
       rec.num_decks && rec.potential_decks ? rec.num_decks / rec.potential_decks : undefined,
@@ -137,7 +136,21 @@ function removeCard(name: string) {
 }
 
 function inDeck(name: string): boolean {
-  return deck.deckNames.has(name.toLowerCase());
+  return deck.deckNames.has(cardKey(name));
+}
+
+// Card data for the commander's EDHREC recommendations, needed before filling the
+// deck. Scoped to that pool (bounded at ~1 500 names) rather than the whole owned
+// collection, so this stays cheap even on a 40 K-card library. Step 4 / 4.5 of
+// autofill naturally falls through to "owned cards with Scryfall data", which
+// after this pass equals "owned cards that EDHREC recommends for this commander"
+// — exactly the filler pool we want.
+async function resolveRecs() {
+  const names = new Set<string>();
+  for (const list of deck.edhrec?.container?.json_dict?.cardlists ?? []) {
+    for (const cv of list.cardviews) names.add(cv.name);
+  }
+  await collection.resolveNames(Array.from(names));
 }
 
 const autoFillStage = ref<"build" | "save" | "done">("build");
@@ -146,18 +159,9 @@ async function autoFill() {
   autoFilling.value = true;
   actionError.value = null;
   try {
-    // Just-in-time enrichment. Scoped to the commander's EDHREC rec pool
-    // (bounded at ~1 500 names) rather than the whole owned collection,
-    // so this stays cheap even on a 40 K-card library. Step 4 / 4.5 of
-    // autofill naturally falls through to "owned cards with Scryfall
-    // data", which after this pass equals "owned cards that EDHREC
-    // recommends for this commander" — exactly the filler pool we want.
-    const names = new Set<string>();
-    for (const list of deck.edhrec?.container?.json_dict?.cardlists ?? []) {
-      for (const cv of list.cardviews) names.add(cv.name);
-    }
-    await collection.resolveNames(Array.from(names));
+    await resolveRecs();
     deck.autoFillFromCollection();
+    await deck.resolveDeckCards();
     autoFillStage.value = "save";
     await deck.save();
     autoFillStage.value = "done";
@@ -175,7 +179,9 @@ async function setDeckSource(fillMissing: boolean) {
   autoFilling.value = true;
   actionError.value = null;
   try {
+    await resolveRecs();
     deck.rebuildDeck();
+    await deck.resolveDeckCards();
     autoFillStage.value = "save";
     await deck.save();
     autoFillStage.value = "done";
@@ -748,6 +754,7 @@ function clearDeck() {
                 v-for="c in cat.missing.slice(0, 20)"
                 :key="c.name"
                 :name="c.name"
+                :scryfall-id="c.id"
                 :num-decks="c.num_decks"
                 :potential-decks="c.potential_decks"
                 :owned="false"
