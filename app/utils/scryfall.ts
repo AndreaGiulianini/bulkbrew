@@ -9,12 +9,10 @@ import type { ScryfallCard } from "~~/shared/types";
 
 const ONE_WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const BATCH_SIZE = 75; // Scryfall's limit for /cards/collection identifiers
-// Scryfall's guidelines ask for 50–100 ms between requests, but every POST
-// here triggers a CORS preflight (application/json body), so 1 batch = 2
-// network requests. 250 ms keeps us under 4 req/sec including preflights,
-// which is well below Scryfall's observed ~10 req/sec throttle and leaves
-// headroom for users on shared IPs (VPN / office NAT).
-const BATCH_COOLDOWN_MS = 250;
+// Scryfall allows 2 requests per second on /cards/collection, /cards/search
+// and /cards/named (https://scryfall.com/docs/api/rate-limits), so requests to
+// those endpoints are spaced 500 ms apart.
+const BATCH_COOLDOWN_MS = 500;
 // Stop issuing new Scryfall batches after this many back-to-back network
 // failures. Scryfall's 429 responses don't include CORS headers, which
 // means the browser refuses us the response entirely and our retry logic
@@ -201,12 +199,12 @@ export async function resolveIdentifiers(
 // catalog is in memory.
 //
 // At ~4 000 legendary creatures across Magic's history, ~175 per Scryfall
-// page, this is ~23 paginated GETs on a cold cache. The 250 ms cooldown
-// keeps us under Scryfall's unofficial rate limit. Subsequent visits (same
+// page, this is ~23 paginated GETs on a cold cache. The 500 ms cooldown
+// keeps us under Scryfall's limit for /cards/search. Subsequent visits (same
 // user, same device, within 7 days) hit IndexedDB and skip the network
 // entirely.
 const COMMANDER_CATALOG_KEY = "all";
-const CATALOG_COOLDOWN_MS = 250;
+const CATALOG_COOLDOWN_MS = 500;
 
 interface ScryfallSearchResponse {
   data: ScryfallCard[];
