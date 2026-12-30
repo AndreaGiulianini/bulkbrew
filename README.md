@@ -12,23 +12,13 @@ card from your bulk and play today, or **Buy** the card.
 ## Features
 
 - **Collection import** — ManaBox CSV, Moxfield collection export, or any
-  plain-text list like `1 Sol Ring`. Imports are instant, and cards that
-  couldn't be matched are surfaced to you, not silently dropped.
-- **Commander picker** (`/commander`) — every card in your collection that can
-  be your commander (legendary creatures, vehicles and spacecraft, and some
-  planeswalkers), ordered by EDHREC commander rank.
-- **Try any commander** (`/explore`) — search EDHREC's top ~150 popular
-  commanders or fall back to free-text for the long tail. Pick a commander
-  you don't own and BulkBrew still auto-fills the deck from your collection
-  with a clear "Not in collection" badge on the commander tile, so you can
-  see how close you are to building it before you buy.
-- **Find best fit** (`/match`) — answers the inverse question: *"given
-  everything I own, which commander would let me build the most-complete
-  deck?"*. Scores EDHREC's top 500 commanders against your collection
-  (inclusion-weighted, color-identity gated, basic lands excluded) and
-  ranks them by buildability %. Streams results as it scores so the top
-  picks appear within seconds; cached per-collection for 1 day so re-runs
-  are instant. Click any result to start a deck — owned or not.
+  plain-text list like `1 Sol Ring`. Names that aren't recognized are listed, then
+  you go straight to the commanders.
+- **Commanders** (`/commander`) — how much of each deck you already own: "You own 31
+  of 79" counts the cards of EDHREC's average deck, without the basic lands, and the
+  most complete decks come first. Look at your own commanders or at every card that
+  can be one, and search by name. Commanders are compared 24 at a time, from the most
+  popular.
 - **Fill or Buy** (`/build`) — the deck opens with the recommended cards you own.
   The missing ones are slots, grouped by job (ramp, card draw, removal, lands…):
   - **Fill** puts in the closest card you own, marked as a *good substitute* when it
@@ -72,13 +62,14 @@ with its type, mana value, colors and roles from Scryfall's
 [bulk files](https://scryfall.com/docs/api/bulk-data), plus the EDHREC rank of the
 commanders. The file is not in the repo and is as old as the last deploy.
 
-**Calls from the browser**: opening a new deck takes two EDHREC pages (recommendations
+**Calls from the browser**: the commanders page asks EDHREC for one average deck per
+commander shown, at most 24 at a time, and keeps them for a day. Opening a new deck takes two EDHREC pages (recommendations
 and average deck) and one Scryfall request for today's prices. Scryfall also answers for
 cards released after the last deploy and for the exact printings of a Moxfield export.
 Prices are never stored. Two layers of caching:
 
 - **App layer** — IndexedDB via `app/utils/storage.ts`: EDHREC pages and
-  top-commanders lists 1 day. Opportunistic sweep evicts entries older than 30 days.
+  average decks 1 day. Opportunistic sweep evicts entries older than 30 days.
 - **Network layer** — service worker (Workbox): the app and the card file are
   precached, `cards.scryfall.io` images are CacheFirst 365 days,
   `json.edhrec.com/pages` NetworkFirst with 3s timeout + 1-day cache fallback.
@@ -158,12 +149,11 @@ deploy.
 
 - **Commander theme detection isn't implemented yet** (EDHREC's `panels.taglinks`
   is the planned signal, see roadmap).
-- **Partner / Background commander pairs aren't supported** in the explore
-  or match pages — single commanders only for now.
-- **Find-best-fit pool is the top 500 by EDHREC inclusion**. Long-tail
-  legendaries (rank 500+) won't appear in the ranking. Cold-cache
-  analysis takes ~50–60 s; subsequent runs are instant via a
-  collection-fingerprint cache.
+- **Partner / Background commander pairs aren't supported** — single commanders only
+  for now.
+- **The most complete deck is the best of the commanders compared so far**, not of all
+  of them: comparing thousands would take as many requests to EDHREC. "Show 24 more"
+  goes on with the next ones.
 - **Prices are those of one printing**, in euros (Cardmarket) or, for browsers in US
   English, in dollars (TCGplayer). Other printings may cost less.
 - **Decks with many copies of one card** (Rat Colony, Dragon's Approach…) are built
@@ -179,9 +169,7 @@ deploy.
 
 - [ ] Commander-theme awareness via `/commanders/<cmdr>/<theme>.json`
 - [ ] Theme-scoped deckbuilding (choose Korvold+Treasure vs Korvold+Aristocrats)
-- [ ] Partner / Background pair support in `/explore` and `/match`
-- [ ] Deeper match scan (per-color top lists × N pages, ~3000 commanders)
-      behind an opt-in toggle
+- [ ] Partner / Background pair support
 - [ ] Retries with exponential backoff against Scryfall/EDHREC
 - [ ] "Refresh data" button to bust both IndexedDB and service-worker caches
       for a single commander before TTL expiry

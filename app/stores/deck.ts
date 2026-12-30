@@ -270,28 +270,23 @@ export const useDeckStore = defineStore("deck", {
   },
 
   actions: {
-    // Makes a new deck for a commander, builds it and saves it. `slug` is EDHREC's
-    // own slug, needed when it can't be derived from the name.
-    async start(commander: {
-      name: string;
-      scryfallId?: string;
-      colorIdentity: string[];
-      slug?: string;
-    }) {
+    // Makes a new deck for a commander, builds it and saves it
+    async start(commander: Card) {
+      const owned = useCollectionStore().getOwned(commander.name);
+      const scryfallId = owned?.scryfallId || commander.id;
       const now = new Date().toISOString();
       this.session = {
         id: `${edhrecSlug(commander.name)}-${Date.now()}`,
         name: commander.name,
         commanderName: commander.name,
-        commanderScryfallId: commander.scryfallId,
-        commanderSlug: commander.slug,
-        colorIdentity: commander.colorIdentity,
+        commanderScryfallId: scryfallId,
+        colorIdentity: commander.colors,
         cards: [
           {
             name: commander.name,
-            scryfallId: commander.scryfallId,
+            scryfallId,
             category: "commander",
-            fromCollection: useCollectionStore().isCommanderOwned(commander.name),
+            fromCollection: !!owned,
             source: "commander",
           },
         ],
@@ -349,9 +344,10 @@ export const useDeckStore = defineStore("deck", {
         const slug = commanderSlug ?? edhrecSlug(frontFaceName(commanderName));
         const [page, averageDeck] = await Promise.all([
           getCommanderPage(slug),
-          getAverageDeck(slug),
+          // The recommendations are enough to build a deck
+          getAverageDeck(slug).catch(() => null),
         ]);
-        if (!page) throw new Error(`EDHREC has no data for "${commanderName}" right now.`);
+        if (!page) throw new Error(`EDHREC has no page for "${commanderName}" yet.`);
         this.edhrec = page;
         this.averageDeck = averageDeck;
       } catch (err) {
