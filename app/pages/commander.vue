@@ -5,7 +5,7 @@ import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
 import { isBasicLand } from "~/utils/card-types";
 import { runWithConcurrency } from "~/utils/concurrency";
-import { getAverageDeck } from "~/utils/edhrec";
+import { getCommanderPage } from "~/utils/edhrec";
 import { cardKey, edhrecSlug } from "~/utils/slug";
 import { type Card, frontFaceName, UNRANKED } from "~~/shared/card";
 
@@ -48,15 +48,10 @@ async function loadCards() {
   }
 }
 
-// --- How much of each average deck the user owns ---
+// --- How many of the recommended cards the user owns ---
 
-interface Share {
-  owned: number;
-  total: number;
-}
-
-// Null when EDHREC has no average deck for the commander
-const shares = ref(new Map<string, Share | null>());
+// Null when EDHREC has no page for the commander
+const ownedCounts = ref(new Map<string, number | null>());
 const comparing = ref(false);
 const compareFailed = ref(false);
 
@@ -67,13 +62,11 @@ const candidates = computed(() => {
 });
 const batch = computed(() => candidates.value.slice(0, limit.value));
 
-// The most complete decks first. Commanders not compared yet stay last, by popularity.
+// The commanders with the most owned cards first. The ones not compared yet stay last,
+// by popularity.
 const shown = computed(() => {
-  const completeness = (c: Card) => {
-    const share = shares.value.get(c.name);
-    return share ? share.owned / share.total : -1;
-  };
-  return [...batch.value].sort((a, b) => completeness(b) - completeness(a));
+  const count = (c: Card) => ownedCounts.value.get(c.name) ?? -1;
+  return [...batch.value].sort((a, b) => count(b) - count(a));
 });
 
 let currentRun = 0;
@@ -82,28 +75,28 @@ let timer = 0;
 async function compare() {
   const run = ++currentRun;
   compareFailed.value = false;
-  const todo = batch.value.filter((c) => !shares.value.has(c.name));
+  const todo = batch.value.filter((c) => !ownedCounts.value.has(c.name));
   comparing.value = todo.length > 0;
   if (!todo.length) return;
-  const found = new Map<string, Share | null>();
+  const found = new Map<string, number | null>();
   let failures = 0;
   await runWithConcurrency(todo, CONCURRENCY, async (c) => {
     // Stop when the user moved on, or when EDHREC is down
     if (run !== currentRun || failures >= MAX_FAILURES) return;
     try {
-      const average = await getAverageDeck(edhrecSlug(frontFaceName(c.name)));
+      const page = await getCommanderPage(edhrecSlug(frontFaceName(c.name)));
+      const lists = page?.container.json_dict?.cardlists ?? [];
       // Basic lands aren't counted: everybody has them
-      const names = average?.map((a) => a.name).filter((name) => !isBasicLand(cards.find(name)));
-      found.set(
-        c.name,
-        names ? { owned: names.filter(collection.isOwned).length, total: names.length } : null,
-      );
+      const names = lists
+        .flatMap((list) => list.cardviews.map((card) => card.name))
+        .filter((name) => collection.isOwned(name) && !isBasicLand(cards.find(name)));
+      found.set(c.name, page && new Set(names).size);
     } catch {
       failures += 1;
     }
   });
   // All together, so the cards move only once
-  shares.value = new Map([...shares.value, ...found]);
+  ownedCounts.value = new Map([...ownedCounts.value, ...found]);
   if (run !== currentRun) return;
   compareFailed.value = failures > 0;
   comparing.value = false;
@@ -120,7 +113,7 @@ watch(
       comparing.value = false;
       return;
     }
-    comparing.value = batch.value.some((c) => !shares.value.has(c.name));
+    comparing.value = batch.value.some((c) => !ownedCounts.value.has(c.name));
     timer = window.setTimeout(compare, query ? SEARCH_DELAY_MS : 0);
   },
   { immediate: true },
@@ -170,8 +163,8 @@ const SCOPES = [
     <div>
       <h1 class="text-2xl font-bold">Choose a commander</h1>
       <p class="text-neutral-400 text-sm">
-        The decks you are closest to come first. We count how many cards of EDHREC's average deck
-        you own, without the basic lands.
+        The ones your collection is best for come first. We count how many of the cards EDHREC
+        recommends for each commander you own.
       </p>
     </div>
 
@@ -265,21 +258,13 @@ const SCOPES = [
         </span>
         <div class="p-2 space-y-1.5 w-full">
           <div class="font-medium text-sm truncate">{{ c.name }}</div>
-          <template v-if="shares.get(c.name)">
-            <div class="h-1.5 rounded-full bg-neutral-800 overflow-hidden" aria-hidden="true">
-              <div
-                class="h-full bg-emerald-500"
-                :style="{ width: `${(shares.get(c.name)!.owned / shares.get(c.name)!.total) * 100}%` }"
-              />
-            </div>
-            <div class="text-xs text-neutral-300">
-              You own
-              <span class="font-semibold text-emerald-300 tabular-nums">{{ shares.get(c.name)!.owned }}</span>
-              of {{ shares.get(c.name)!.total }}
-            </div>
-          </template>
+          <div v-if="typeof ownedCounts.get(c.name) === 'number'" class="text-xs text-neutral-300">
+            You own
+            <span class="font-semibold text-emerald-300 tabular-nums">{{ ownedCounts.get(c.name) }}</span>
+            recommended {{ ownedCounts.get(c.name) === 1 ? "card" : "cards" }}
+          </div>
           <div v-else class="text-xs text-neutral-500">
-            {{ shares.has(c.name) ? "No average deck yet" : comparing ? "Counting…" : "Not counted" }}
+            {{ ownedCounts.has(c.name) ? "Not on EDHREC yet" : comparing ? "Counting…" : "Not counted" }}
           </div>
           <div class="flex items-center justify-between gap-2">
             <div class="flex gap-1">

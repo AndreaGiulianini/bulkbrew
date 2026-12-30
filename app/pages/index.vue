@@ -112,9 +112,9 @@ async function importCollection(mode: "add" | "replace") {
         Turn your bulk into Commander decks
       </h1>
       <p class="text-neutral-300 text-sm sm:text-base mt-1 max-w-2xl">
-        BulkBrew tells you which decks you are closest to, starting from EDHREC's average deck
-        for each commander. Then you fill the gaps with cards from your bulk and play, or see
-        what to buy and what it costs.
+        BulkBrew tells you which commanders your cards are best for, and builds a deck that
+        starts from EDHREC's average budget deck. Then you fill the gaps with cards from your
+        bulk and play, or see what to buy and what it costs.
       </p>
       <ol class="mt-4 grid gap-3 sm:grid-cols-3 text-sm">
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
@@ -125,7 +125,7 @@ async function importCollection(mode: "add" | "replace") {
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
           <div class="text-amber-400 text-xs uppercase tracking-wider">2. Choose</div>
           <div class="text-neutral-200 font-medium mt-0.5">A commander</div>
-          <div class="text-neutral-500 text-xs mt-1">See how much of each deck you already own.</div>
+          <div class="text-neutral-500 text-xs mt-1">See for which ones you own the most recommended cards.</div>
         </li>
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
           <div class="text-sky-400 text-xs uppercase tracking-wider">3. Build</div>
@@ -265,7 +265,7 @@ async function importCollection(mode: "add" | "replace") {
           <h2 class="font-semibold text-neutral-100 text-lg">Build a deck</h2>
           <p class="text-xs text-neutral-400 mt-1">
             <span v-if="collection.count">
-              Choose a commander and see which cards of its average deck you own.
+              Choose a commander and see which of its recommended cards you own.
             </span>
             <span v-else>
               You'll be able to start a deck once your collection is imported above.

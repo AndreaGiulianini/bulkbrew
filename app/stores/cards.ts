@@ -1,6 +1,7 @@
 import { defineStore } from "pinia";
 import { markRaw } from "vue";
 import cardsUrl from "~/assets/cards.json?url";
+import { typeWords } from "~/utils/card-types";
 import { fetchCards } from "~/utils/scryfall";
 import { cardKey } from "~/utils/slug";
 import { type Card, fromRow, toCard } from "~~/shared/card";
@@ -23,6 +24,15 @@ export const useCardsStore = defineStore("cards", {
       (s) =>
       (name: string): Card | undefined =>
         s.byName.get(cardKey(name)),
+
+    // How common a word is in the type lines of all cards, from 0 to 1
+    typeShare(s): (word: string) => number {
+      const counts = new Map<string, number>();
+      for (const card of s.byName.values()) {
+        for (const word of typeWords(card)) counts.set(word, (counts.get(word) ?? 0) + 1);
+      }
+      return (word) => (counts.get(word) ?? 0) / s.byName.size;
+    },
 
     // Every card that can be your commander, the most popular first
     commanders: (s): Card[] =>

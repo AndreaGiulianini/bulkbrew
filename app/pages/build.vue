@@ -115,6 +115,10 @@ watch(
   { immediate: true },
 );
 
+function retryAverageDeck() {
+  deck.retryAverageDeck().catch((err) => handleError("Loading card data", err));
+}
+
 function rebuildOldDeck() {
   if (confirm("Build this deck again? Only the cards you added by hand stay.")) deck.build();
 }
@@ -221,6 +225,17 @@ function inDeck(name: string): boolean {
             <span class="flex-1 min-w-0 wrap-break-word">{{ actionError }}</span>
             <button class="text-rose-300 hover:text-white shrink-0" aria-label="Dismiss error" @click="actionError = null">×</button>
           </div>
+          <p v-if="deck.averageFailed" class="text-sm text-amber-300" role="status">
+            EDHREC's average deck didn't load, so a build uses only its recommendations.
+            <button
+              type="button"
+              class="underline hover:text-amber-200"
+              :disabled="deck.loadingRecs"
+              @click="retryAverageDeck"
+            >
+              Build with the average deck
+            </button>
+          </p>
           <p v-if="deck.deckSize > 100" class="text-xs text-amber-300">
             {{ deck.deckSize - 100 }} too many: a Commander deck has exactly 100 cards.
           </p>

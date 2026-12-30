@@ -17,9 +17,12 @@ const HEADERS = { "User-Agent": "commander-deck-builder/1.0", Accept: "*/*" };
 const ROLE_TAGS = {
   ramp: ["ramp"],
   draw: ["draw"],
-  removal: ["spot-removal", "counterspell"],
+  removal: ["spot-removal"],
   wipe: ["sweeper"],
+  counterspell: ["counterspell"],
 };
+// Path to Exile and the like give the land to the opponent
+const NOT_RAMP = "donate-rampant-growth";
 
 // 100 commanders per page. The rest have too few decks for the order to matter.
 const RANK_PAGES = 20;
@@ -63,6 +66,9 @@ async function readRoles(files) {
         rolesByCard.set(oracle_id, roles.add(role));
       }
     }
+  }
+  for (const { oracle_id } of tags.get(idBySlug.get(NOT_RAMP))?.taggings ?? []) {
+    rolesByCard.get(oracle_id)?.delete("ramp");
   }
   return rolesByCard;
 }

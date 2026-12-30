@@ -22,15 +22,11 @@ export interface CollectionCard {
 }
 
 export interface EdhrecCard {
+  // Scryfall's ID
+  id?: string;
   name: string;
-  sanitized: string;
-  url: string;
   num_decks: number;
   potential_decks: number;
-  inclusion: number;
-  synergy?: number;
-  trend_zscore?: number;
-  id?: string;
 }
 
 export interface EdhrecCategory {
@@ -60,17 +56,7 @@ export interface EdhrecPage {
   battle?: number;
   planeswalker?: number;
   land?: number;
-  basic?: number;
   nonbasic?: number;
-  deck_size?: number;
-  num_decks_avg?: number;
-  // EDHREC's panels live alongside container. Currently we only read
-  // panels.mana_curve, a { cmc: avgCount } histogram used as a target during
-  // auto-fill. Other panels (piechart, rank_over_time, etc.) are untyped.
-  panels?: {
-    mana_curve?: Record<string, number>;
-    [key: string]: unknown;
-  };
 }
 
 // Where this card came into the deck. `category` tells you the tag the
@@ -98,11 +84,15 @@ export interface DeckCard {
 export interface DeckSlot {
   ideal: { name: string; scryfallId?: string; inclusion: number };
   // Missing when nothing in the collection fits
-  owned?: { name: string; scryfallId?: string; match: "good" | "filler" };
+  owned?: { name: string; scryfallId?: string; match: SlotMatch };
   pick: SlotPick;
 }
 
 export type SlotPick = "fill" | "buy";
+
+// How well the owned card of a slot replaces the ideal one. "basic" is a basic land in
+// the place of a better land.
+export type SlotMatch = "good" | "filler" | "basic";
 
 export interface BuildRules {
   landTarget: number;
@@ -121,7 +111,8 @@ export interface DeckStats {
   battles: number;
   other: number;
   curve: number[];
-  pips: { W: number; U: number; B: number; R: number; G: number; C: number };
+  // How many lands give each color
+  landColors: { W: number; U: number; B: number; R: number; G: number; C: number };
   avgCmc: number;
   roles: Record<CardRole, number>;
 }

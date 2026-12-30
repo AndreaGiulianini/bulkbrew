@@ -26,6 +26,8 @@ interface State {
   session: DeckSession | null;
   edhrec: EdhrecPage | null;
   averageDeck: AverageCard[] | null;
+  // EDHREC didn't answer for it, so a new build has only the recommendations
+  averageFailed: boolean;
   loadingRecs: boolean;
   error: string | null;
   showMissing: boolean;
@@ -51,6 +53,7 @@ const SLOT_GROUPS = [
   "Ramp",
   "Card draw",
   "Removal",
+  "Counterspells",
   "Board wipes",
   "Creatures",
   "Other spells",
@@ -70,8 +73,8 @@ function pickedCard(slot: DeckSlot): DeckCard | null {
   }
   if (!slot.owned) return null;
   const { name, scryfallId, match } = slot.owned;
-  const source = match === "good" ? "substitute" : "filler";
-  return { name, scryfallId, category: "", fromCollection: true, source };
+  const source = { good: "substitute", filler: "filler", basic: "edhrec" } as const;
+  return { name, scryfallId, category: "", fromCollection: true, source: source[match] };
 }
 
 // Without card data the type comes from what the deck itself says
@@ -98,11 +101,20 @@ function jobOf(card: Card | undefined): string {
   const type = typeGroup(card?.type);
   if (type === "Lands") return "Lands";
   if (card?.roles.includes("wipe")) return "Board wipes";
+  if (card?.roles.includes("counterspell")) return "Counterspells";
   if (card?.roles.includes("removal")) return "Removal";
   if (card?.roles.includes("draw")) return "Card draw";
   if (card?.roles.includes("ramp")) return "Ramp";
   return type === "Creatures" ? "Creatures" : "Other spells";
 }
+
+const noRoles = (): Record<CardRole, number> => ({
+  ramp: 0,
+  draw: 0,
+  removal: 0,
+  wipe: 0,
+  counterspell: 0,
+});
 
 function countCards(cards: DeckCard[]): number {
   return cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
@@ -111,20 +123,25 @@ function countCards(cards: DeckCard[]): number {
 interface Recs {
   page: EdhrecPage;
   averageDeck: AverageCard[] | null;
+  averageFailed: boolean;
 }
 
 async function fetchRecs(commanderName: string, slug?: string): Promise<Recs> {
   const edhrec = slug ?? edhrecSlug(frontFaceName(commanderName));
+  let averageFailed = false;
   const [page, averageDeck] = await Promise.all([
     getCommanderPage(edhrec),
     // The recommendations are enough to build a deck
-    getAverageDeck(edhrec).catch(() => null),
+    getAverageDeck(edhrec).catch(() => {
+      averageFailed = true;
+      return null;
+    }),
   ]);
   if (!page) throw new Error(`EDHREC has no page for "${commanderName}" yet.`);
-  return { page, averageDeck };
+  return { page, averageDeck, averageFailed };
 }
 
-function namesIn({ page, averageDeck }: Recs): string[] {
+function namesIn({ page, averageDeck }: Pick<Recs, "page" | "averageDeck">): string[] {
   const lists = page.container?.json_dict?.cardlists ?? [];
   return [...lists.flatMap((list) => list.cardviews), ...(averageDeck ?? [])].map((c) => c.name);
 }
@@ -134,6 +151,7 @@ export const useDeckStore = defineStore("deck", {
     session: null,
     edhrec: null,
     averageDeck: null,
+    averageFailed: false,
     loadingRecs: false,
     error: null,
     showMissing: true,
@@ -214,7 +232,7 @@ export const useDeckStore = defineStore("deck", {
     roleTargets(s): Record<CardRole, number> | null {
       if (!s.averageDeck) return null;
       const cards = useCardsStore();
-      const targets = { ramp: 0, draw: 0, removal: 0, wipe: 0 };
+      const targets = noRoles();
       for (const { name } of s.averageDeck) {
         const card = cards.find(name);
         if (card && !isLand(card)) for (const role of card.roles) targets[role] += 1;
@@ -235,10 +253,11 @@ export const useDeckStore = defineStore("deck", {
         battles: 0,
         other: 0,
         curve: [0, 0, 0, 0, 0, 0, 0, 0],
-        pips: { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 },
+        landColors: { W: 0, U: 0, B: 0, R: 0, G: 0, C: 0 },
         avgCmc: 0,
-        roles: { ramp: 0, draw: 0, removal: 0, wipe: 0 },
+        roles: noRoles(),
       };
+      const deckColors = new Set([...(this.session?.colorIdentity ?? []), "C"]);
       let manaValues = 0;
       let spells = 0;
       for (const c of this.deckCards) {
@@ -258,8 +277,9 @@ export const useDeckStore = defineStore("deck", {
           spells += quantity;
           if (c.category !== "commander") for (const r of card.roles) stats.roles[r] += quantity;
         }
-        if (!card.colors.length) stats.pips.C += quantity;
-        for (const color of card.colors) stats.pips[color as "W"] += quantity;
+        for (const color of group === "Lands" ? card.produces : []) {
+          if (deckColors.has(color)) stats.landColors[color as "W"] += quantity;
+        }
       }
       stats.avgCmc = spells ? manaValues / spells : 0;
       return stats;
@@ -332,6 +352,7 @@ export const useDeckStore = defineStore("deck", {
       };
       this.edhrec = recs.page;
       this.averageDeck = recs.averageDeck;
+      this.averageFailed = recs.averageFailed;
       this.error = null;
       this.build();
       await this.save();
@@ -342,6 +363,7 @@ export const useDeckStore = defineStore("deck", {
       this.session = { ...session };
       this.edhrec = null;
       this.averageDeck = null;
+      this.averageFailed = false;
     },
 
     // Loads the recommendations for the open deck. The answer is dropped when another
@@ -357,6 +379,7 @@ export const useDeckStore = defineStore("deck", {
         if (!isOpen()) return;
         this.edhrec = recs.page;
         this.averageDeck = recs.averageDeck;
+        this.averageFailed = recs.averageFailed;
       } catch (err) {
         if (isOpen()) this.error = err instanceof Error ? err.message : String(err);
       } finally {
@@ -408,6 +431,14 @@ export const useDeckStore = defineStore("deck", {
       this.touch();
     },
 
+    // Asks EDHREC again for the average deck that didn't arrive
+    async retryAverageDeck() {
+      await this.loadRecs();
+      if (this.error || this.averageFailed) return;
+      await this.loadCards();
+      this.build();
+    },
+
     // Builds the deck again with the current collection and rules. The cards added by
     // hand stay, and so do the picks for the slots that are still there.
     build(newRules?: BuildRules) {
@@ -424,6 +455,7 @@ export const useDeckStore = defineStore("deck", {
         removed: this.session.removed ?? [],
         owned: useCollectionStore().ownedByName,
         find: useCardsStore().find,
+        typeShare: useCardsStore().typeShare,
         rules,
       });
       for (const slot of slots) {

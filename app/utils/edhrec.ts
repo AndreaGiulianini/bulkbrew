@@ -31,21 +31,45 @@ export async function getCommanderPage(slug: string): Promise<EdhrecPage | null>
   const cached = await readCache<EdhrecPage>("edhrec", slug, ONE_DAY_MS);
   if (cached) return cached;
   const page = await getPage<EdhrecPage>(`/commanders/${slug}`);
-  if (page) await writeCache("edhrec", slug, page);
-  return page;
+  if (!page) return null;
+  // Only what the app uses: a page is over 100 kB, and the commanders page keeps many
+  const { creature, instant, sorcery, artifact, enchantment, battle, planeswalker } = page;
+  const types = { creature, instant, sorcery, artifact, enchantment, battle, planeswalker };
+  const cardlists = page.container?.json_dict?.cardlists?.map(({ tag, header, cardviews }) => ({
+    tag,
+    header,
+    cardviews: cardviews.map(({ id, name, num_decks, potential_decks }) => ({
+      id,
+      name,
+      num_decks,
+      potential_decks,
+    })),
+  }));
+  const slim: EdhrecPage = {
+    ...types,
+    land: page.land,
+    nonbasic: page.nonbasic,
+    container: { json_dict: { cardlists } },
+  };
+  await writeCache("edhrec", slug, slim);
+  return slim;
 }
 
-// The average deck of a commander, without the commander: 99 cards.
+// The average deck of a commander, without the commander: 99 cards. The budget version
+// comes first, because its cards are the ones people have in a box or can buy for
+// little. The expensive ones stay in the recommendations.
 export async function getAverageDeck(slug: string): Promise<AverageCard[] | null> {
-  const cached = await readCache<AverageCard[]>("edhrec-average", slug, ONE_DAY_MS);
+  const cached = await readCache<AverageCard[]>("edhrec-budget", slug, ONE_DAY_MS);
   if (cached) return cached;
-  const page = await getPage<{ deck?: { cards?: Record<string, Array<[string, number]>> } }>(
-    `/average-decks/${slug}`,
-  );
+  type AverageDeckPage = { deck?: { cards?: Record<string, Array<[string, number]>> } };
+  const budget = await getPage<AverageDeckPage>(`/average-decks/${slug}/budget`);
+  const page = budget?.deck?.cards
+    ? budget
+    : await getPage<AverageDeckPage>(`/average-decks/${slug}`);
   if (!page?.deck?.cards) return null;
   const cards = Object.entries(page.deck.cards).flatMap(([type, list]) =>
     list.map(([name, quantity]) => ({ name, quantity, type })),
   );
-  await writeCache("edhrec-average", slug, cards);
+  await writeCache("edhrec-budget", slug, cards);
   return cards;
 }

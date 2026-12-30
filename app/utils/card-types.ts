@@ -24,6 +24,13 @@ export function typeGroup(typeLine: string | undefined): string {
   return "Other";
 }
 
+// The words of a type line that can be the theme of a deck, each one once. "Legendary"
+// isn't: every deck has many legends.
+export function typeWords(card: Card): string[] {
+  const words = card.type.split(" ").filter((w) => /^[A-Z]/.test(w) && w !== "Legendary");
+  return [...new Set(words)];
+}
+
 export function isLand(card: Card | undefined): boolean {
   return typeGroup(card?.type) === "Lands";
 }

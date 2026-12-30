@@ -2,7 +2,7 @@
 // card that is legal in Commander; the app does the same for the few cards newer
 // than that file, straight from Scryfall's answer.
 
-export const CARD_ROLES = ["ramp", "draw", "removal", "wipe"] as const;
+export const CARD_ROLES = ["ramp", "draw", "removal", "wipe", "counterspell"] as const;
 export type CardRole = (typeof CARD_ROLES)[number];
 
 export interface Card {
@@ -14,6 +14,11 @@ export interface Card {
   colors: string[];
   // Has {C} in its cost, which most decks can't pay
   needsColorless: boolean;
+  // Has {X} in its cost, so it is played for more than its mana value
+  hasX: boolean;
+  // Only for lands: the colors they give (also "C"), and if they always enter tapped
+  produces: string[];
+  entersTapped: boolean;
   roles: CardRole[];
   // EDHREC popularity: 1 is the most played card
   rank: number;
@@ -37,6 +42,7 @@ export interface ScryfallCard {
   oracle_text?: string;
   power?: string;
   color_identity: string[];
+  produced_mana?: string[];
   card_faces?: Array<{
     mana_cost?: string;
     type_line?: string;
@@ -55,22 +61,57 @@ export function frontFaceName(name: string): string {
 }
 
 export function toCard(raw: ScryfallCard, roles: CardRole[] = []): Card {
+  const [front] = raw.card_faces ?? [];
+  const cost = raw.mana_cost ?? front?.mana_cost ?? "";
   const card: Card = {
     id: raw.id,
     name: raw.name,
-    // Cards that transform start on the front face, so only that one counts.
-    // Modal cards such as "Instant // Land" can be played as either face and count
-    // as lands, where EDHREC lists them too.
-    type: raw.layout === "transform" ? frontFaceName(raw.type_line) : raw.type_line,
-    manaValue: raw.cmc ?? 0,
+    // Only the front face counts, as on EDHREC: "Instant // Land" is an instant
+    type: /transform|modal_dfc/.test(raw.layout ?? "")
+      ? frontFaceName(raw.type_line)
+      : raw.type_line,
+    // Scryfall adds the two halves of split cards and Rooms, but one is enough to play
+    manaValue:
+      raw.layout === "split"
+        ? Math.min(...(raw.card_faces ?? []).map((face) => manaValueOf(face.mana_cost ?? "")))
+        : (raw.cmc ?? 0),
     colors: raw.color_identity,
-    needsColorless: (raw.mana_cost ?? raw.card_faces?.[0]?.mana_cost ?? "").includes("{C}"),
+    needsColorless: cost.includes("{C}"),
+    hasX: cost.includes("{X}"),
+    entersTapped: false,
+    produces: [],
     roles,
     rank: raw.edhrec_rank ?? UNRANKED,
   };
+  if (card.type.includes("Land")) Object.assign(card, readLand(raw));
   if (canBeCommander(raw)) card.commanderRank = UNRANKED;
   if (raw.legalities.commander !== "legal") card.notLegal = true;
   return card;
+}
+
+function manaValueOf(cost: string): number {
+  return Array.from(cost.matchAll(/\{([^}]+)\}/g), ([, symbol = ""]) =>
+    symbol === "X" ? 0 : Number.parseInt(symbol, 10) || 1,
+  ).reduce((sum, n) => sum + n, 0);
+}
+
+const BASIC_TYPES = { Plains: "W", Island: "U", Swamp: "B", Mountain: "R", Forest: "G" };
+
+// Which colors a land gives, also by searching for another land, and whether it always
+// enters tapped
+function readLand(raw: ScryfallCard): Pick<Card, "produces" | "entersTapped"> {
+  const text = raw.oracle_text ?? raw.card_faces?.[0]?.oracle_text ?? "";
+  const [, searched = ""] =
+    text.match(/search your library for (?:a|an|up to \w+) (.*?) cards?/i) ?? [];
+  const types = Object.entries(BASIC_TYPES);
+  const named = types.filter(([type]) => searched.includes(type));
+  const found = named.length || !/basic land/i.test(searched) ? named : types;
+  return {
+    produces: [...new Set([...(raw.produced_mana ?? []), ...found.map(([, color]) => color)])],
+    entersTapped:
+      /(enters(?: the battlefield)?|onto the battlefield) tapped/.test(text) &&
+      !/unless|you may pay|you may reveal/.test(text),
+  };
 }
 
 // Scryfall's `is:commander` without the cards that aren't legal, and without the
@@ -98,22 +139,35 @@ type CardRow = [
   manaValue: number,
   type: string,
   colors: string,
-  needsColorless: 0 | 1,
+  flags: number,
   roles: number,
   rank: number,
   commanderRank?: number,
 ];
 
+const FLAGS = ["needsColorless", "hasX", "entersTapped"] as const;
+const MANA = ["W", "U", "B", "R", "G", "C"];
+
+// One bit for each thing of the list that is there
+function toBits<T>(list: readonly T[], isThere: (item: T) => boolean): number {
+  return list.reduce((bits, item, i) => bits | (isThere(item) ? 1 << i : 0), 0);
+}
+function fromBits<T>(list: readonly T[], bits: number): T[] {
+  return list.filter((_, i) => bits & (1 << i));
+}
+
 export function toRow(card: Card): CardRow {
-  const roles = CARD_ROLES.reduce((bits, r, i) => bits | (card.roles.includes(r) ? 1 << i : 0), 0);
+  const flags = toBits([...FLAGS, ...MANA], (flag) =>
+    flag.length > 1 ? card[flag as (typeof FLAGS)[number]] : card.produces.includes(flag),
+  );
   const row: CardRow = [
     card.name,
     card.id,
     card.manaValue,
     card.type,
     card.colors.join(""),
-    card.needsColorless ? 1 : 0,
-    roles,
+    flags,
+    toBits(CARD_ROLES, (role) => card.roles.includes(role)),
     card.rank,
   ];
   if (card.commanderRank !== undefined) row.push(card.commanderRank);
@@ -121,15 +175,21 @@ export function toRow(card: Card): CardRow {
 }
 
 export function fromRow(row: CardRow): Card {
-  const [name, id, manaValue, type, colors, needsColorless, roles, rank, commanderRank] = row;
+  const [name, id, manaValue, type, colors, flags, roles, rank, commanderRank] = row;
+  const [needsColorless = false, hasX = false, entersTapped = false] = FLAGS.map(
+    (_, i) => (flags & (1 << i)) > 0,
+  );
   return {
     id,
     name,
     type,
     manaValue,
     colors: [...colors],
-    needsColorless: needsColorless === 1,
-    roles: CARD_ROLES.filter((_, i) => roles & (1 << i)),
+    needsColorless,
+    hasX,
+    entersTapped,
+    produces: fromBits(MANA, flags >> FLAGS.length),
+    roles: fromBits(CARD_ROLES, roles),
     rank,
     commanderRank,
   };

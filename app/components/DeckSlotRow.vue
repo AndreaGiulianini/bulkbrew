@@ -15,6 +15,12 @@ const price = computed(() => {
   return prices.loading ? "…" : "No price";
 });
 
+const MATCH = {
+  good: { label: "Good substitute", class: "text-emerald-400" },
+  basic: { label: "Basic land", class: "text-neutral-200" },
+  filler: { label: "Filler", class: "text-amber-400" },
+} as const;
+
 const PICKS = [
   { pick: "fill", label: "Fill", active: "bg-emerald-600 text-white" },
   { pick: "buy", label: "Buy", active: "bg-amber-600 text-white" },
@@ -50,12 +56,12 @@ const PICKS = [
       </div>
       <div v-if="isBuy" class="text-xs text-neutral-400">
         <span class="text-amber-300 font-semibold tabular-nums">{{ price }}</span>
-        · in {{ Math.round(slot.ideal.inclusion * 100) }}% of decks
+        <template v-if="slot.ideal.inclusion">
+          · in {{ Math.round(slot.ideal.inclusion * 100) }}% of decks
+        </template>
       </div>
       <div v-else-if="slot.owned" class="text-xs text-neutral-400 leading-tight">
-        <span :class="slot.owned.match === 'good' ? 'text-emerald-400' : 'text-amber-400'">
-          {{ slot.owned.match === "good" ? "Good substitute" : "Filler" }}
-        </span>
+        <span :class="MATCH[slot.owned.match].class">{{ MATCH[slot.owned.match].label }}</span>
         for {{ slot.ideal.name }}
       </div>
       <div v-else class="text-xs text-neutral-400 leading-tight">
