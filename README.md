@@ -17,8 +17,9 @@ are flagged as missing so you know exactly what to buy.
   plain-text list like `1 Sol Ring`. Imports are instant (no Scryfall calls
   during parse); enrichment happens lazily on the page that needs it.
   Anything Scryfall couldn't match is surfaced to you, not silently dropped.
-- **Commander picker** (`/commander`) — every legendary creature in your
-  collection, ordered by **live** EDHREC commander rank (batched + cached
+- **Commander picker** (`/commander`) — every card in your collection that can
+  be your commander (legendary creatures, vehicles and spacecraft, and some
+  planeswalkers), ordered by **live** EDHREC commander rank (batched + cached
   in IndexedDB).
 - **Try any commander** (`/explore`) — search EDHREC's top ~150 popular
   commanders or fall back to free-text for the long tail. Pick a commander
@@ -82,7 +83,7 @@ and themes), called directly from the browser. Two layers of caching:
   EDHREC pages 1 day, EDHREC top-commanders list 1 day, Scryfall commander
   catalog 7 days. Opportunistic sweep evicts entries older than 30 days.
 - **Network layer** — service worker (Workbox): `cards.scryfall.io` images
-  CacheFirst 365 days, `api.scryfall.com/cards` CacheFirst 30 days,
+  CacheFirst 365 days, `api.scryfall.com/cards` CacheFirst 1 day,
   `json.edhrec.com/pages` NetworkFirst with 3s timeout + 1-day cache fallback.
 
 **Hosting**: pure static site. Deployed to Vercel's hobby tier (free) — no
@@ -171,7 +172,7 @@ Plowshares, Doom Blade → removal. Blasphemous Act, Farewell → wipe.
 - **Commander theme detection isn't implemented yet** (EDHREC's `panels.taglinks`
   is the planned signal, see roadmap).
 - **Partner / Background commander pairs aren't supported** in the explore
-  or match pages — single legendary creatures only for now.
+  or match pages — single commanders only for now.
 - **Find-best-fit pool is the top 500 by EDHREC inclusion**. Long-tail
   legendaries (rank 500+) won't appear in the ranking. Cold-cache
   analysis takes ~50–60 s; subsequent runs are instant via a

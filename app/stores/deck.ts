@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { type CardRole, detectRoles } from "~/utils/card-roles";
 import { getCommanderPage } from "~/utils/edhrec";
-import { commanderFaceName, edhrecSlug } from "~/utils/slug";
+import { cardKey, commanderFaceName, edhrecSlug, frontFaceName } from "~/utils/slug";
 import type {
   CategorizedRecs,
   DeckCard,
@@ -93,6 +93,14 @@ function inclusionPct(card: { num_decks?: number; potential_decks?: number }) {
 // any "sort by popularity" pass, never at the top.
 const RANK_UNRANKED = 1_000_000;
 
+// Type line that decides where a card counts. Cards that transform start on the
+// front face, so only that one matters. Modal cards such as "Instant // Land" can
+// be played as either face and count as lands, where EDHREC lists them too.
+function typeLineOf(card: ScryfallCard | undefined): string {
+  if (!card?.type_line) return "";
+  return card.layout === "transform" ? frontFaceName(card.type_line) : card.type_line;
+}
+
 function classifyType(typeLine: string | undefined): string {
   if (!typeLine) return "Other";
   if (/Land/.test(typeLine)) return "Lands";
@@ -104,6 +112,10 @@ function classifyType(typeLine: string | undefined): string {
   if (/Artifact/.test(typeLine)) return "Artifacts";
   if (/Enchantment/.test(typeLine)) return "Enchantments";
   return "Other";
+}
+
+function isLandCard(card: ScryfallCard | undefined): boolean {
+  return classifyType(typeLineOf(card)) === "Lands";
 }
 
 export const useDeckStore = defineStore("deck", {
@@ -133,7 +145,7 @@ export const useDeckStore = defineStore("deck", {
       return out;
     },
     deckNames(s): Set<string> {
-      return new Set((s.session?.cards ?? []).map((c) => c.name.toLowerCase()));
+      return new Set((s.session?.cards ?? []).map((c) => cardKey(c.name)));
     },
     stats(s): DeckStats {
       const collection = useCollectionStore();
@@ -160,8 +172,8 @@ export const useDeckStore = defineStore("deck", {
       for (const c of s.session?.cards ?? []) {
         const qty = c.quantity ?? 1;
         stats.total += qty;
-        const sc = collection.getScryfall(c.name) ?? null;
-        let typeLine = sc?.type_line ?? "";
+        const sc = collection.getScryfall(c.name);
+        let typeLine = typeLineOf(sc);
         if (!typeLine) {
           if (Object.values(BASIC_BY_COLOR).includes(c.name)) typeLine = "Basic Land";
           else if (landCategoryTags.has(c.category)) typeLine = "Land";
@@ -234,7 +246,7 @@ export const useDeckStore = defineStore("deck", {
         if (c.category === "commander") group = "Commander";
         else {
           const sc = collection.getScryfall(c.name);
-          if (sc) group = classifyType(sc.type_line);
+          if (sc) group = classifyType(typeLineOf(sc));
           else if (Object.values(BASIC_BY_COLOR).includes(c.name)) group = "Lands";
           else if (landCategoryTags.has(c.category)) group = "Lands";
           else group = "Other";
@@ -350,34 +362,20 @@ export const useDeckStore = defineStore("deck", {
       this.edhrec = null;
     },
 
-    // Sessions saved before `resolveNames` patched collection cards in
-    // place stored deck cards with `scryfallId=""`. Those tiles fall back
-    // to `/cards/named?format=image`, which shares the `/cards/collection`
-    // rate-limit bucket — 100 tiles can crawl.
-    //
-    // Running here on /build mount: resolve only the names that are
-    // missing an ID (via the collection store, which dedupes against
-    // scryfallByName automatically), patch the in-memory session, and
-    // persist the fix so the next open is instant. Silent and one-time
-    // per saved deck.
-    async patchMissingScryfallIds(): Promise<void> {
+    // Loads the card data of the deck. A reopened deck has none, and without it
+    // the stats count every card as "other" with mana value 0. Also fills in and
+    // saves the Scryfall IDs that some deck cards miss, such as unowned basics.
+    async resolveDeckCards(): Promise<void> {
       if (!this.session) return;
-      const missing = this.session.cards.filter((c) => !c.scryfallId).map((c) => c.name);
-      if (!missing.length) return;
       const collection = useCollectionStore();
-      try {
-        await collection.resolveNames(missing);
-      } catch {
-        return; // rate-limited / offline — tiles keep their fallback
-      }
+      await collection.resolveNames(this.session.cards.map((c) => c.name));
       let mutated = false;
       for (const card of this.session.cards) {
         if (card.scryfallId) continue;
-        const sc = collection.scryfallByName.get(card.name.toLowerCase());
-        if (sc?.id) {
-          card.scryfallId = sc.id;
-          mutated = true;
-        }
+        const sc = collection.getScryfall(card.name);
+        if (!sc) continue;
+        card.scryfallId = sc.id;
+        mutated = true;
       }
       if (mutated) await this.save();
     },
@@ -395,7 +393,7 @@ export const useDeckStore = defineStore("deck", {
         // slug derived from `commanderName` won't match EDHREC's URL.
         const s =
           this.session.commanderSlug ??
-          edhrecSlug(sc ? commanderFaceName(sc) : this.session.commanderName);
+          edhrecSlug(sc ? commanderFaceName(sc) : frontFaceName(this.session.commanderName));
         const data = await getCommanderPage(s);
         if (!data) {
           throw new Error(`EDHREC has no page for "${this.session.commanderName}".`);
@@ -435,7 +433,7 @@ export const useDeckStore = defineStore("deck", {
       source?: DeckCardSource;
     }): boolean {
       if (!this.session) return false;
-      if (this.deckNames.has(card.name.toLowerCase())) return false;
+      if (this.deckNames.has(cardKey(card.name))) return false;
       this.session.cards.push({ ...card, quantity: 1, source: card.source ?? "manual" });
       this.session.updatedAt = new Date().toISOString();
       return true;
@@ -443,17 +441,15 @@ export const useDeckStore = defineStore("deck", {
 
     removeCard(name: string) {
       if (!this.session) return;
-      if (name.toLowerCase() === this.session.commanderName.toLowerCase()) return;
-      this.session.cards = this.session.cards.filter(
-        (c) => c.name.toLowerCase() !== name.toLowerCase(),
-      );
+      if (cardKey(name) === cardKey(this.session.commanderName)) return;
+      this.session.cards = this.session.cards.filter((c) => cardKey(c.name) !== cardKey(name));
       this.session.updatedAt = new Date().toISOString();
     },
 
     removeAllNonCommander() {
       if (!this.session) return;
-      const cmdr = this.session.commanderName.toLowerCase();
-      this.session.cards = this.session.cards.filter((c) => c.name.toLowerCase() === cmdr);
+      const cmdr = cardKey(this.session.commanderName);
+      this.session.cards = this.session.cards.filter((c) => cardKey(c.name) === cmdr);
       this.session.updatedAt = new Date().toISOString();
     },
 
@@ -481,12 +477,12 @@ export const useDeckStore = defineStore("deck", {
       // Local mirrors of session.cards state so hot paths don't hit the
       // expensive `stats` / `deckNames` / `deckSize` getters (each walks
       // every deck card). We maintain them alongside each `addCard` call.
-      const localDeckNames = new Set<string>(this.session.cards.map((c) => c.name.toLowerCase()));
+      const localDeckNames = new Set<string>(this.session.cards.map((c) => cardKey(c.name)));
       let localSize = this.session.cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
       let landsAdded = 0;
       for (const c of this.session.cards) {
         const sc = collection.getScryfall(c.name);
-        if (sc?.type_line && /Land/.test(sc.type_line)) landsAdded += c.quantity ?? 1;
+        if (isLandCard(sc)) landsAdded += c.quantity ?? 1;
       }
 
       const rules = this.rules;
@@ -531,7 +527,7 @@ export const useDeckStore = defineStore("deck", {
       // a 200-card recommendation pool.
       const rolesByName = new Map<string, Set<CardRole>>();
       const rolesOf = (name: string): Set<CardRole> => {
-        const key = name.toLowerCase();
+        const key = cardKey(name);
         const cached = rolesByName.get(key);
         if (cached) return cached;
         const sc = collection.getScryfall(name);
@@ -609,7 +605,7 @@ export const useDeckStore = defineStore("deck", {
       const typeCounts: Record<string, number> = {};
       const typeOf = (name: string): string => {
         const sc = collection.getScryfall(name);
-        return sc?.type_line ? classifyType(sc.type_line) : "Other";
+        return classifyType(typeLineOf(sc));
       };
       // Seed counts from whatever is already in the deck (usually just the
       // commander after startSession, but could include an imported deck).
@@ -619,7 +615,7 @@ export const useDeckStore = defineStore("deck", {
         typeCounts[t] = (typeCounts[t] ?? 0) + (c.quantity ?? 1);
         for (const r of rolesOf(c.name)) roleCounts[r] += c.quantity ?? 1;
         const sc = collection.getScryfall(c.name);
-        if (sc?.cmc !== undefined && !/Land/.test(sc.type_line ?? "")) {
+        if (sc?.cmc !== undefined && !isLandCard(sc)) {
           const bucket = Math.min(7, Math.max(0, Math.floor(sc.cmc)));
           curveCounts[bucket] = (curveCounts[bucket] ?? 0) + (c.quantity ?? 1);
         }
@@ -640,7 +636,7 @@ export const useDeckStore = defineStore("deck", {
         if (!landCategories.has(list.tag)) continue;
         const candidates = list.cardviews
           .filter((c) => {
-            if (localDeckNames.has(c.name.toLowerCase())) return false;
+            if (localDeckNames.has(cardKey(c.name))) return false;
             return collection.isOwned(c.name);
           })
           .sort((a, b) => score(b) - score(a));
@@ -656,7 +652,7 @@ export const useDeckStore = defineStore("deck", {
             source: "edhrec",
           });
           if (!added) continue;
-          localDeckNames.add(c.name.toLowerCase());
+          localDeckNames.add(cardKey(c.name));
           localSize += 1;
           landsAdded += 1;
         }
@@ -676,7 +672,7 @@ export const useDeckStore = defineStore("deck", {
       const maxCmc = Math.max(0, Math.min(20, rules.maxCmc));
       const passesCmc = (sc: ScryfallCard | undefined): boolean => {
         if (!sc || sc.cmc === undefined) return true;
-        if (/Land/.test(sc.type_line)) return true;
+        if (isLandCard(sc)) return true;
         return sc.cmc <= maxCmc;
       };
       const isCastable = (sc: ScryfallCard | undefined): boolean => {
@@ -703,7 +699,7 @@ export const useDeckStore = defineStore("deck", {
         if (target === 0) continue;
         const candidates = list.cardviews
           .filter((c) => {
-            if (localDeckNames.has(c.name.toLowerCase())) return false;
+            if (localDeckNames.has(cardKey(c.name))) return false;
             if (!isEdhrecCastable(c)) return false;
             return collection.isOwned(c.name);
           })
@@ -723,7 +719,7 @@ export const useDeckStore = defineStore("deck", {
             source: "edhrec",
           });
           if (!added) continue;
-          localDeckNames.add(c.name.toLowerCase());
+          localDeckNames.add(cardKey(c.name));
           localSize += 1;
           bumpTypeCount(c.name);
           bumpRoles(c.name);
@@ -750,7 +746,7 @@ export const useDeckStore = defineStore("deck", {
         for (const list of lists) {
           if (landCategories.has(list.tag)) continue;
           for (const c of list.cardviews) {
-            const key = c.name.toLowerCase();
+            const key = cardKey(c.name);
             if (seen.has(key)) continue;
             if (localDeckNames.has(key)) continue;
             if (!isEdhrecCastable(c)) continue;
@@ -775,7 +771,7 @@ export const useDeckStore = defineStore("deck", {
             source: "edhrec",
           });
           if (!added) continue;
-          localDeckNames.add(c.name.toLowerCase());
+          localDeckNames.add(cardKey(c.name));
           localSize += 1;
           bumpTypeCount(c.name);
           bumpRoles(c.name);
@@ -795,7 +791,7 @@ export const useDeckStore = defineStore("deck", {
         for (const list of lists) {
           if (landCategories.has(list.tag)) continue;
           for (const c of list.cardviews) {
-            if (localDeckNames.has(c.name.toLowerCase())) continue;
+            if (localDeckNames.has(cardKey(c.name))) continue;
             if (!isEdhrecCastable(c)) continue;
             if (!collection.isOwned(c.name)) continue;
             spill.push({ cv: c, tag: list.tag });
@@ -804,7 +800,7 @@ export const useDeckStore = defineStore("deck", {
         spill.sort((a, b) => score(b.cv) - score(a.cv));
         const seen = new Set<string>();
         for (const { cv, tag } of spill) {
-          const key = cv.name.toLowerCase();
+          const key = cardKey(cv.name);
           if (seen.has(key)) continue;
           seen.add(key);
           if (nonLandAdded >= nonLandBudget) break;
@@ -840,10 +836,10 @@ export const useDeckStore = defineStore("deck", {
       }> => {
         const out = [];
         for (const c of collection.cards) {
-          if (localDeckNames.has(c.name.toLowerCase())) continue;
+          if (localDeckNames.has(cardKey(c.name))) continue;
           const sc = collection.getScryfall(c.name);
           if (!sc) continue;
-          if (/Land/.test(sc.type_line)) continue;
+          if (isLandCard(sc)) continue;
           if (!isCastable(sc)) continue;
           out.push({ card: c, sc });
         }
@@ -858,13 +854,13 @@ export const useDeckStore = defineStore("deck", {
           if (wouldExceedTypeCap(card.name)) continue;
           const added = this.addCard({
             name: card.name,
-            category: classifyType(sc.type_line).toLowerCase(),
+            category: classifyType(typeLineOf(sc)).toLowerCase(),
             scryfallId: card.scryfallId,
             fromCollection: true,
             source: "filler",
           });
           if (!added) continue;
-          localDeckNames.add(card.name.toLowerCase());
+          localDeckNames.add(cardKey(card.name));
           localSize += 1;
           bumpTypeCount(card.name);
           bumpRoles(card.name);
@@ -881,13 +877,13 @@ export const useDeckStore = defineStore("deck", {
           if (nonLandAdded >= nonLandBudget) break;
           const added = this.addCard({
             name: card.name,
-            category: classifyType(sc.type_line).toLowerCase(),
+            category: classifyType(typeLineOf(sc)).toLowerCase(),
             scryfallId: card.scryfallId,
             fromCollection: true,
             source: "filler",
           });
           if (!added) continue;
-          localDeckNames.add(card.name.toLowerCase());
+          localDeckNames.add(cardKey(card.name));
           localSize += 1;
           bumpTypeCount(card.name);
           bumpRoles(card.name);
@@ -906,10 +902,7 @@ export const useDeckStore = defineStore("deck", {
         // once here (cheap, <100 cards) and then track incrementally.
         let currentLands = this.session.cards.reduce((n, c) => {
           const sc = collection.getScryfall(c.name);
-          const isLand =
-            (sc?.type_line && /Land/.test(sc.type_line)) ||
-            c.category === "lands" ||
-            c.category === "utilitylands";
+          const isLand = isLandCard(sc) || c.category === "lands" || c.category === "utilitylands";
           return isLand ? n + (c.quantity ?? 1) : n;
         }, 0);
 
@@ -918,7 +911,7 @@ export const useDeckStore = defineStore("deck", {
           if (currentLands >= LAND_TARGET) break;
           const candidates = list.cardviews
             .filter((c) => {
-              if (localDeckNames.has(c.name.toLowerCase())) return false;
+              if (localDeckNames.has(cardKey(c.name))) return false;
               if (!isEdhrecCastable(c)) return false;
               return !collection.isOwned(c.name);
             })
@@ -927,8 +920,7 @@ export const useDeckStore = defineStore("deck", {
             if (currentLands >= LAND_TARGET) break;
             // Carry Scryfall's ID through from the EDHREC cardview (it's
             // the same card, just unowned) so the "missing to buy" tile
-            // renders via the CDN URL rather than the `/cards/named`
-            // fallback.
+            // has an image.
             const scId = c.id ?? collection.getScryfall(c.name)?.id;
             const added = this.addCard({
               name: c.name,
@@ -939,7 +931,7 @@ export const useDeckStore = defineStore("deck", {
               source: "edhrec",
             });
             if (!added) continue;
-            localDeckNames.add(c.name.toLowerCase());
+            localDeckNames.add(cardKey(c.name));
             currentLands += 1;
           }
         }
@@ -985,9 +977,7 @@ export const useDeckStore = defineStore("deck", {
 
         const owned = collection.getOwned(name);
         const ownedQty = owned?.quantity ?? 0;
-        const existing = this.session.cards.find(
-          (c) => c.name.toLowerCase() === name.toLowerCase(),
-        );
+        const existing = this.session.cards.find((c) => cardKey(c.name) === cardKey(name));
         const existingQty = existing?.quantity ?? 0;
         const newTotal = existingQty + wanted;
         const fullyOwned = ownedQty >= newTotal;
@@ -1027,12 +1017,11 @@ export const useDeckStore = defineStore("deck", {
         if (!name) continue;
         const owned = collection.getOwned(name);
         if (!owned || owned.quantity <= 0) continue;
-        const wanted = Math.min(perColor, needed, owned.quantity);
+        const existing = this.session.cards.find((c) => cardKey(c.name) === cardKey(name));
+        const spare = owned.quantity - (existing?.quantity ?? 0);
+        const wanted = Math.min(perColor, needed, spare);
         if (wanted <= 0) continue;
 
-        const existing = this.session.cards.find(
-          (c) => c.name.toLowerCase() === name.toLowerCase(),
-        );
         if (existing) {
           existing.quantity = (existing.quantity ?? 1) + wanted;
         } else {

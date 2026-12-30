@@ -142,12 +142,17 @@ const COLOR_BUCKET_SLUGS = [
 // subsequent calls and re-slices are instant. Used by /match to score
 // every commander's buildability against the user's collection.
 //
+// `complete` is false when some of those lists didn't load. The result is still
+// usable, but it isn't cached, so the next call tries the missing ones again.
+//
 // Cold cache: 32 top-list fetches at 4-way concurrency / 250 ms cooldown
 // (via fetchTopBucket's cache miss path) ≈ 2 s real-world.
-export async function getColorBucketedTopCommanders(limit = 500): Promise<TopCommander[]> {
+export async function getColorBucketedTopCommanders(
+  limit = 500,
+): Promise<{ commanders: TopCommander[]; complete: boolean }> {
   const cacheKey = `bucketed-top:v1`;
   const cached = await readCache<TopCommander[]>("edhrec-top", cacheKey, ONE_DAY_MS);
-  if (cached) return cached.slice(0, limit);
+  if (cached) return { commanders: cached.slice(0, limit), complete: true };
 
   const lists = await runWithConcurrency(
     [...COLOR_BUCKET_SLUGS],
@@ -156,20 +161,21 @@ export async function getColorBucketedTopCommanders(limit = 500): Promise<TopCom
   );
   const bySlug = new Map<string, TopCommander>();
   for (const list of lists) {
-    for (const c of list) {
+    for (const c of list ?? []) {
       const existing = bySlug.get(c.slug);
       if (!existing || c.inclusion > existing.inclusion) bySlug.set(c.slug, c);
     }
   }
   const sorted = Array.from(bySlug.values()).sort((a, b) => b.inclusion - a.inclusion);
-  await writeCache("edhrec-top", cacheKey, sorted);
-  return sorted.slice(0, limit);
+  const complete = lists.every((list) => list !== null);
+  if (complete) await writeCache("edhrec-top", cacheKey, sorted);
+  return { commanders: sorted.slice(0, limit), complete };
 }
 
 // Fetches one per-color-identity top list. Same response shape as
 // fetchTopWindow (top lists by window vs. by color identity share the
-// `cardlists[0].cardviews` layout). Cached per slug 1 day.
-async function fetchTopBucket(slug: string): Promise<TopCommander[]> {
+// `cardlists[0].cardviews` layout). Cached per slug 1 day. Null on failure.
+async function fetchTopBucket(slug: string): Promise<TopCommander[] | null> {
   const cached = await readCache<TopCommander[]>("edhrec-bucket", slug, ONE_DAY_MS);
   if (cached) return cached;
   try {
@@ -194,7 +200,7 @@ async function fetchTopBucket(slug: string): Promise<TopCommander[]> {
     await writeCache("edhrec-bucket", slug, out);
     return out;
   } catch {
-    return [];
+    return null;
   }
 }
 

@@ -6,6 +6,7 @@ import {
   resolveIdentifiers,
   type ScryfallIdentifier,
 } from "~/utils/scryfall";
+import { cardKey } from "~/utils/slug";
 import { loadDoc, saveDoc } from "~/utils/storage";
 import type { CollectionCard, CollectionEntry, ScryfallCard } from "~~/shared/types";
 
@@ -19,6 +20,7 @@ export interface ResolveProgress {
   total: number;
 }
 
+// Maps and sets of cards by name use `cardKey(name)` as their key.
 interface State {
   cards: CollectionCard[];
   scryfallByName: Map<string, ScryfallCard>;
@@ -40,34 +42,30 @@ export const useCollectionStore = defineStore("collection", {
     count: (s) => s.cards.length,
     totalCopies: (s) => s.cards.reduce((n, c) => n + c.quantity, 0),
     nameSet(s): Set<string> {
-      return new Set(s.cards.map((c) => c.name.toLowerCase()));
+      return new Set(s.cards.map((c) => cardKey(c.name)));
     },
+    // One entry per card name: printings are added together, so `quantity` is
+    // the total owned (basic lands usually come from many sets).
     ownedByName(s): Map<string, CollectionCard> {
       const m = new Map<string, CollectionCard>();
-      for (const c of s.cards) m.set(c.name.toLowerCase(), c);
-      return m;
-    },
-    legendaryCreatures(s): Array<CollectionCard & { scryfall?: ScryfallCard }> {
-      const out: Array<CollectionCard & { scryfall?: ScryfallCard }> = [];
-      for (const card of s.cards) {
-        const sc = s.scryfallByName.get(card.name.toLowerCase());
-        if (!sc) continue;
-        const type = sc.type_line ?? "";
-        const isLegendary = /Legendary/.test(type);
-        const isCreature = /Creature/.test(type);
-        const canBeCommander =
-          (isLegendary && isCreature) ||
-          (sc.oracle_text ?? "").toLowerCase().includes("can be your commander");
-        if (canBeCommander) out.push({ ...card, scryfall: sc });
+      for (const c of s.cards) {
+        const key = cardKey(c.name);
+        const same = m.get(key);
+        m.set(key, {
+          ...c,
+          scryfallId: same?.scryfallId || c.scryfallId || (s.scryfallByName.get(key)?.id ?? ""),
+          quantity: (same?.quantity ?? 0) + c.quantity,
+          copies: [...(same?.copies ?? []), ...c.copies],
+        });
       }
-      return out.sort((a, b) => a.name.localeCompare(b.name));
+      return m;
     },
   },
 
   actions: {
     // Load the raw collection from IDB. No Scryfall traffic — pages that
     // need card metadata call `resolveCommanders` / `resolveNames` /
-    // `enrichWithScryfall` to fetch only what they actually display.
+    // `resolveMissingIds` to fetch only what they actually display.
     async load() {
       if (this.cards.length) return;
       await this.reload();
@@ -99,12 +97,9 @@ export const useCollectionStore = defineStore("collection", {
     //      Number columns; resolved via {set, collector_number} for exact
     //      printing match.
     //   3. Plain deck-list text — "1 Sol Ring" style; resolved via name.
-    // All paths end up with a `CollectionCard[]` carrying stable Scryfall
-    // IDs so the rest of the app can enrich uniformly.
     // Import is deliberately fast: no Scryfall calls during parse. All three
     // paths (ManaBox / Moxfield / plain text) just structure rows locally and
-    // persist. Scryfall resolution happens lazily the next time a page that
-    // needs card metadata (commander picker, deck builder) calls `load()`.
+    // persist. Scryfall resolution happens lazily, on the pages that need it.
     // This decouples "user uploaded a file" from "we're waiting on an API"
     // and lets a 1 000-card import finish in milliseconds instead of seconds.
     async importFromText(
@@ -137,165 +132,75 @@ export const useCollectionStore = defineStore("collection", {
 
       await saveDoc("collection", COLLECTION_KEY, parsed.cards);
       this.cards = parsed.cards;
-      // Scryfall data is empty until the next `load()` call on a page that
-      // needs it (commander / build). Clearing it signals "stale" to the
-      // load guard so it will re-enrich.
       this.scryfallByName = new Map();
       return { imported: parsed.cards.length, notFound: parsed.notFound };
     },
 
-    // Resolves every collection card against Scryfall. Called by `load()`
-    // whenever `scryfallByName` is empty but `cards` is populated (i.e. just
-    // after a deferred import, or on a fresh page load from IDB where the
-    // collection was imported under the deferred flow).
-    //
-    // Handles three identifier shapes in one batch:
-    //   - cards with a `scryfallId` (already resolved)   → `{ id }`
-    //   - Moxfield cards with set+collector on first copy → `{ set, collector_number }`
-    //   - plain-text cards                                → `{ name }`
-    // After the batch resolves, patches each card's `scryfallId` / canonical
-    // `name` / per-copy metadata in place so subsequent reads don't need to
-    // re-resolve, and persists the patched collection back to IDB.
-    async enrichWithScryfall() {
-      if (!this.cards.length) return;
-      this.resolveProgress = { loaded: 0, total: this.cards.length };
-      try {
-        interface Pending {
-          cardIndex: number;
-          identifier: ScryfallIdentifier;
-          printingKey?: string; // `${set}/${collector}` when usable for reconciliation
-        }
-        const pending: Pending[] = [];
-        for (let i = 0; i < this.cards.length; i++) {
-          // biome-ignore lint/style/noNonNullAssertion: bounded i
-          const card = this.cards[i]!;
-          if (card.scryfallId) {
-            pending.push({ cardIndex: i, identifier: { id: card.scryfallId } });
-            continue;
-          }
-          const firstCopy = card.copies[0];
-          const setCode = firstCopy?.setCode?.toLowerCase();
-          const collector = firstCopy?.collectorNumber;
-          if (setCode && collector) {
-            pending.push({
-              cardIndex: i,
-              identifier: { set: setCode, collector_number: collector },
-              printingKey: `${setCode}/${collector}`,
-            });
-          } else {
-            pending.push({ cardIndex: i, identifier: { name: card.name } });
-          }
-        }
+    // Finds the Scryfall ID, and so the image, of cards imported without one:
+    // Moxfield cards by their exact printing, plain-text cards by name. Resolves
+    // to false when Scryfall didn't answer for some of them.
+    async resolveMissingIds(cards: CollectionCard[]): Promise<boolean> {
+      const pending = cards
+        .filter((c) => !c.scryfallId)
+        .map((card) => ({ card, identifier: printingOf(card) ?? { name: card.name } }));
+      if (!pending.length) return true;
+      const { data, failed } = await resolveIdentifiers(pending.map((p) => p.identifier));
 
+      const idByKey = new Map<string, string>();
+      for (const sc of data) {
+        idByKey.set(cardKey(sc.name), sc.id);
+        idByKey.set(`${sc.set}/${sc.collector_number}`, sc.id);
+      }
+      let mutated = false;
+      for (const { card, identifier } of pending) {
+        const id = idByKey.get(
+          identifier.set ? `${identifier.set}/${identifier.collector_number}` : cardKey(card.name),
+        );
+        if (!id) continue;
+        setScryfallId(card, id);
+        mutated = true;
+      }
+      if (mutated) await saveDoc("collection", COLLECTION_KEY, this.cards);
+      return !failed.length;
+    },
+
+    // Resolve a specific subset of cards by name against Scryfall. Used by
+    // pages that only need a slice of the collection enriched (e.g. /build
+    // resolves just the deck cards on mount) and by autofill when it needs
+    // metadata for recommendation candidates. Dedupes against what's already in
+    // `scryfallByName` so we don't re-fetch anything.
+    async resolveNames(names: string[]) {
+      const needed = new Map<string, string>();
+      for (const name of names) {
+        const key = cardKey(name);
+        if (key && !this.scryfallByName.has(key)) needed.set(key, name);
+      }
+      if (!needed.size) return;
+      try {
         const { data } = await resolveIdentifiers(
-          pending.map((p) => p.identifier),
+          Array.from(needed.values(), (name) => ({ name })),
           {
             onProgress: (loaded, total) => {
               this.resolveProgress = { loaded, total };
             },
           },
         );
-
-        // Index the response by every key a pending identifier might look
-        // up with, so reconciliation is O(1) per card.
-        const byKey = new Map<string, ScryfallCard>();
-        for (const card of data) {
-          if (card.id) byKey.set(`id:${card.id}`, card);
-          if (card.set && card.collector_number) {
-            byKey.set(`set:${card.set}/${card.collector_number}`, card);
-          }
-          if (card.name) byKey.set(`name:${card.name.toLowerCase()}`, card);
-        }
-
-        // Patch the collection in place with resolved metadata.
-        let mutated = false;
-        for (const p of pending) {
-          // biome-ignore lint/style/noNonNullAssertion: bounded by pending loop
-          const card = this.cards[p.cardIndex]!;
-          let sc: ScryfallCard | undefined;
-          if (p.identifier.id) sc = byKey.get(`id:${p.identifier.id}`);
-          else if (p.printingKey) sc = byKey.get(`set:${p.printingKey}`);
-          else if (p.identifier.name) sc = byKey.get(`name:${p.identifier.name.toLowerCase()}`);
-          if (!sc) continue;
-
-          this.scryfallByName.set(sc.name.toLowerCase(), sc);
-          if (card.scryfallId) continue; // already populated; nothing to patch
-
-          card.scryfallId = sc.id;
-          card.name = sc.name; // snap to Scryfall's canonical spelling
-          for (const copy of card.copies) {
-            copy.scryfallId = sc.id;
-            copy.name = sc.name;
-            if (!copy.setCode) copy.setCode = sc.set ?? "";
-            if (!copy.setName) copy.setName = sc.set_name ?? "";
-            if (!copy.collectorNumber) copy.collectorNumber = sc.collector_number ?? "";
-            if (!copy.rarity) copy.rarity = sc.rarity ?? "";
-          }
-          mutated = true;
-        }
-
-        if (mutated) {
-          await saveDoc("collection", COLLECTION_KEY, this.cards);
-        }
+        for (const sc of data) this.scryfallByName.set(cardKey(sc.name), sc);
       } finally {
         this.resolveProgress = null;
       }
-    },
 
-    // Resolve a specific subset of the collection by name against Scryfall.
-    // Used by pages that only need a slice of the collection enriched (e.g.
-    // /build resolves just the deck cards on mount) and by autofill when it
-    // needs metadata for recommendation candidates. Dedupes against what's
-    // already in `scryfallByName` so we don't re-fetch anything.
-    async resolveNames(names: string[], onProgress?: (loaded: number, total: number) => void) {
-      const needed = Array.from(
-        new Set(
-          names.map((n) => n.trim()).filter((n) => n && !this.scryfallByName.has(n.toLowerCase())),
-        ),
-      );
-      if (!needed.length) return;
-      const { data } = await resolveIdentifiers(
-        needed.map((name) => ({ name })),
-        { onProgress },
-      );
-
-      // Index collection cards by lowercase name once so we can patch
-      // them in O(1) per resolved Scryfall card instead of walking the
-      // whole collection for every response row.
-      const collectionByName = new Map<string, CollectionCard>();
-      for (const card of this.cards) {
-        collectionByName.set(card.name.toLowerCase(), card);
-      }
-
+      // Save the IDs found on plain-text cards. Moxfield cards are left to
+      // `resolveMissingIds`, which finds the printing the user owns.
       let mutated = false;
-      for (const sc of data) {
-        const key = sc.name.toLowerCase();
-        this.scryfallByName.set(key, sc);
-        // Patch the matching CollectionCard so autofill / images downstream
-        // use the direct cards.scryfall.io CDN URL (built from scryfallId)
-        // instead of the fallback `/cards/named?format=image` redirect,
-        // which is slower and shares the `/cards/collection` rate-limit
-        // bucket.
-        if (sc.id) {
-          const own = collectionByName.get(key);
-          if (own && !own.scryfallId) {
-            own.scryfallId = sc.id;
-            for (const copy of own.copies) {
-              if (!copy.scryfallId) copy.scryfallId = sc.id;
-            }
-            mutated = true;
-          }
-        }
+      for (const card of this.cards) {
+        if (card.scryfallId || printingOf(card)) continue;
+        const sc = this.getScryfall(card.name);
+        if (!sc) continue;
+        setScryfallId(card, sc.id);
+        mutated = true;
       }
-      if (mutated) {
-        await saveDoc("collection", COLLECTION_KEY, this.cards);
-      }
-    },
-
-    // Alias kept for callers that still say `enrichNames`. Same behavior as
-    // `resolveNames`.
-    async enrichNames(names: string[]) {
-      await this.resolveNames(names);
+      if (mutated) await saveDoc("collection", COLLECTION_KEY, this.cards);
     },
 
     // Intersect the user's collection with Scryfall's global commander
@@ -306,17 +211,20 @@ export const useCollectionStore = defineStore("collection", {
     // Populates `scryfallByName` only for commander hits and patches any
     // missing `scryfallId` on the matching CollectionCards (so future
     // /build navigations for those decks have IDs for their image URLs).
-    async resolveCommanders(): Promise<Array<CollectionCard & { scryfall: ScryfallCard }>> {
-      if (!this.cards.length) return [];
-      const catalog = await fetchCommanderCatalog();
-      if (!catalog.length) return [];
+    // `complete` is false when Scryfall sent only part of the catalog.
+    async resolveCommanders(): Promise<{
+      commanders: Array<CollectionCard & { scryfall: ScryfallCard }>;
+      complete: boolean;
+    }> {
+      if (!this.cards.length) return { commanders: [], complete: true };
+      const { cards: catalog, complete } = await fetchCommanderCatalog();
 
       const byName = new Map<string, ScryfallCard>();
       for (const c of catalog) {
-        if (c.name) byName.set(c.name.toLowerCase(), c);
+        if (c.name) byName.set(cardKey(c.name), c);
       }
 
-      // Dedupe by lowercased name: a user may own two printings of the
+      // Dedupe by card: a user may own two printings of the
       // same legendary (e.g. a ManaBox CSV with one row per printing).
       // There's still only ONE commander to pick, so keep the first
       // CollectionCard we hit and merge total-copy quantities across the
@@ -324,15 +232,12 @@ export const useCollectionStore = defineStore("collection", {
       const byId = new Map<string, CollectionCard & { scryfall: ScryfallCard }>();
       let mutated = false;
       for (const card of this.cards) {
-        const key = card.name.toLowerCase();
+        const key = cardKey(card.name);
         const sc = byName.get(key);
         if (!sc) continue;
         this.scryfallByName.set(key, sc);
-        if (!card.scryfallId && sc.id) {
-          card.scryfallId = sc.id;
-          for (const copy of card.copies) {
-            if (!copy.scryfallId) copy.scryfallId = sc.id;
-          }
+        if (!card.scryfallId && !printingOf(card)) {
+          setScryfallId(card, sc.id);
           mutated = true;
         }
         const existing = byId.get(sc.id);
@@ -342,30 +247,52 @@ export const useCollectionStore = defineStore("collection", {
           existing.quantity += card.quantity;
           existing.copies = [...existing.copies, ...card.copies];
         } else {
-          byId.set(sc.id, { ...card, scryfall: sc });
+          byId.set(sc.id, { ...card, scryfallId: card.scryfallId || sc.id, scryfall: sc });
         }
       }
       if (mutated) {
         await saveDoc("collection", COLLECTION_KEY, this.cards);
       }
-      return Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
+      const commanders = Array.from(byId.values()).sort((a, b) => a.name.localeCompare(b.name));
+      return { commanders, complete };
     },
 
     getScryfall(name: string): ScryfallCard | undefined {
-      return this.scryfallByName.get(name.toLowerCase());
+      return this.scryfallByName.get(cardKey(name));
     },
 
     isOwned(name: string): boolean {
-      return this.nameSet.has(name.toLowerCase());
+      return this.nameSet.has(cardKey(name));
+    },
+
+    // For EDHREC commander names, where "A // B" is a pair of partners and not
+    // a double-faced card: both must be owned.
+    isCommanderOwned(name: string): boolean {
+      return name.split(" // ").every((partner) => this.isOwned(partner));
     },
 
     getOwned(name: string): CollectionCard | undefined {
-      return this.ownedByName.get(name.toLowerCase());
+      return this.ownedByName.get(cardKey(name));
     },
   },
 });
 
 // --- Helpers ---------------------------------------------------------------
+
+// Set and collector number, known only for cards imported from Moxfield (and
+// from ManaBox, which already carry a Scryfall ID).
+function printingOf(card: CollectionCard): ScryfallIdentifier | null {
+  const { setCode, collectorNumber } = card.copies[0] ?? {};
+  if (!setCode || !collectorNumber) return null;
+  return { set: setCode.toLowerCase(), collector_number: collectorNumber };
+}
+
+function setScryfallId(card: CollectionCard, id: string) {
+  card.scryfallId = id;
+  for (const copy of card.copies) {
+    if (!copy.scryfallId) copy.scryfallId = id;
+  }
+}
 
 // Build a CollectionEntry with empty-string defaults for the many
 // optional-but-always-present (typed `string`) metadata fields. Used by
@@ -388,9 +315,7 @@ function makeEntry(
 }
 
 // ManaBox CSV → CollectionCard[] aggregated by Scryfall ID.
-// Note: no Scryfall fetch happens here (IDs are in the CSV), so the
-// returned ParsedCollection carries no `scryfallByName` — the caller
-// runs enrichWithScryfall() afterwards.
+// No Scryfall fetch happens here: the IDs are in the CSV.
 function parseManaBoxCsv(csv: string): ParsedCollection {
   const parsed = Papa.parse<Record<string, string>>(csv, {
     header: true,
@@ -441,10 +366,8 @@ type ParsedCollection = {
 
 // Moxfield collection CSV → CollectionCard[]. Purely local: we DON'T hit
 // Scryfall here. Cards come back with `scryfallId: ""` and the set /
-// collector number from the CSV stored on each copy — the subsequent
-// `enrichWithScryfall()` pass (triggered the next time a page that needs
-// Scryfall data mounts) resolves them via the `{set, collector_number}`
-// identifier type and patches the cards in place.
+// collector number from the CSV stored on each copy; `resolveMissingIds`
+// finds the ID later.
 function parseMoxfieldCsv(csv: string): ParsedCollection {
   const parsed = Papa.parse<Record<string, string>>(csv, {
     header: true,
@@ -461,7 +384,7 @@ function parseMoxfieldCsv(csv: string): ParsedCollection {
     if (!name) continue;
     const edition = (row.Edition ?? "").trim().toLowerCase();
     const collector = (row["Collector Number"] ?? "").trim();
-    const key = edition && collector ? `${edition}/${collector}` : `name:${name.toLowerCase()}`;
+    const key = edition && collector ? `${edition}/${collector}` : `name:${cardKey(name)}`;
     const quantity = Number.parseInt(row.Count ?? "0", 10) || 0;
     if (quantity <= 0) {
       notFound.push(name);
@@ -501,8 +424,8 @@ function parseMoxfieldCsv(csv: string): ParsedCollection {
 
 // Plain deck-list-style text ("1 Sol Ring" lines) → CollectionCard[].
 // Local parse only: no Scryfall call. Cards come back with `scryfallId: ""`
-// and no set/collector info (the text didn't carry any). `enrichWithScryfall`
-// resolves them later by name.
+// and no set/collector info (the text didn't carry any). They are resolved
+// later by name.
 //
 // Known limitation: duplicate names are merged by summing quantities. Plain
 // text never carried per-copy metadata (foil, condition, language), so the
@@ -516,7 +439,7 @@ function resolveDeckText(text: string): ParsedCollection {
 
   const byName = new Map<string, { name: string; quantity: number }>();
   for (const e of entries) {
-    const key = e.name.toLowerCase();
+    const key = cardKey(e.name);
     const existing = byName.get(key);
     if (existing) existing.quantity += e.quantity;
     else byName.set(key, { name: e.name, quantity: e.quantity });

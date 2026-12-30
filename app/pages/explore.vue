@@ -45,7 +45,7 @@ const fallbackSlug = computed(() => edhrecSlug(trimmedQuery.value));
 const showFallback = computed(() => trimmedQuery.value.length > 0);
 
 function ownedBadge(name: string): "owned" | "missing" {
-  return collection.isOwned(name) ? "owned" : "missing";
+  return collection.isCommanderOwned(name) ? "owned" : "missing";
 }
 
 async function pickFromList(c: TopCommander) {
@@ -88,7 +88,7 @@ async function startBuild(input: { name: string; slug: string; scryfallId?: stri
       name: canonicalName,
       scryfallId,
       colorIdentity,
-      ownedInCollection: collection.isOwned(canonicalName),
+      ownedInCollection: collection.isCommanderOwned(canonicalName),
       slug: input.slug,
     });
     // Mirror commander.vue: fetchRecs uses session.commanderSlug, hits

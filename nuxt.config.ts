@@ -14,8 +14,10 @@ export default defineNuxtConfig({
   //
   //   - cards.scryfall.io: CacheFirst, 365 days. URLs are content-addressed
   //     by card ID so they never change. Once cached, zero network.
-  //   - api.scryfall.com/cards: CacheFirst, 30 days. Card oracle text
-  //     occasionally errata's; the IDB layer above already TTLs at 7 days.
+  //   - api.scryfall.com/cards: CacheFirst, 1 day. Only the pages of the
+  //     commander catalog, so retrying a failed load doesn't start over. Kept
+  //     short: the IDB layer above holds the full catalog for 7 days, and a
+  //     longer life here would refill it with old data.
   //   - json.edhrec.com: NetworkFirst, 1 day. Recommendations evolve daily
   //     as decks get added; freshness wins when online, cache is the
   //     fallback when offline or rate-limited.
@@ -39,9 +41,11 @@ export default defineNuxtConfig({
           urlPattern: ({ url }) => url.hostname === "cards.scryfall.io",
           handler: "CacheFirst",
           options: {
-            cacheName: "scryfall-images",
+            // "-cors" because a first version stored responses without CORS,
+            // which the images can no longer use. app.vue deletes that cache.
+            cacheName: "scryfall-images-cors",
             expiration: { maxEntries: 5000, maxAgeSeconds: 60 * 60 * 24 * 365 },
-            cacheableResponse: { statuses: [0, 200] },
+            cacheableResponse: { statuses: [200] },
           },
         },
         {
@@ -50,7 +54,7 @@ export default defineNuxtConfig({
           handler: "CacheFirst",
           options: {
             cacheName: "scryfall-cards-json",
-            expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 * 30 },
+            expiration: { maxEntries: 500, maxAgeSeconds: 60 * 60 * 24 },
             cacheableResponse: { statuses: [0, 200] },
           },
         },

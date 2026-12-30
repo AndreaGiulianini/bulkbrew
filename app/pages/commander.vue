@@ -24,6 +24,7 @@ const pickStage = ref<"recs" | "prepare" | "build" | "save" | "done">("recs");
 // fetch itself is a 7-day cached singleton.
 const candidates = ref<CommanderCandidate[]>([]);
 const loadingCatalog = ref(false);
+const catalogComplete = ref(true);
 
 // Live EDHREC commander ranks, keyed by Scryfall ID.
 const liveRankById = ref<Record<string, number | null>>({});
@@ -31,14 +32,20 @@ const ranksReady = ref(false);
 
 onMounted(async () => {
   await collection.load();
+  await loadCandidates();
+});
+
+async function loadCandidates() {
   loadingCatalog.value = true;
   try {
-    candidates.value = await collection.resolveCommanders();
+    const { commanders, complete } = await collection.resolveCommanders();
+    candidates.value = commanders;
+    catalogComplete.value = complete;
   } finally {
     loadingCatalog.value = false;
   }
   await loadLiveRanks();
-});
+}
 
 async function loadLiveRanks() {
   const slugByScryfallId = new Map<string, string>();
@@ -135,7 +142,7 @@ async function pick(c: CommanderCandidate) {
     <div>
       <h1 class="text-2xl font-bold">Pick a commander</h1>
       <p class="text-neutral-400 text-sm">
-        Only legendary creatures (and "can be your commander" cards) from your collection.
+        Legendary creatures and other cards from your collection that can be your commander.
       </p>
     </div>
 
@@ -174,15 +181,18 @@ async function pick(c: CommanderCandidate) {
 
     <div v-if="pickError" class="text-rose-400 text-sm">{{ pickError }}</div>
 
+    <div v-if="!catalogComplete && !loadingCatalog" class="text-amber-300 text-sm">
+      Scryfall didn't send the whole list of commanders, so some of yours may be missing.
+      <button type="button" class="underline hover:text-amber-200" @click="loadCandidates">
+        Try again
+      </button>
+    </div>
+
     <div
-      v-if="!loadingCatalog && !filtered.length"
+      v-if="!loadingCatalog && !filtered.length && (candidates.length || catalogComplete)"
       class="text-neutral-500 text-sm py-8"
     >
-      {{
-        candidates.length
-          ? "No legendary creatures match."
-          : "No legendary creatures in your collection yet."
-      }}
+      {{ candidates.length ? "No commanders match." : "No commanders in your collection yet." }}
     </div>
 
     <div

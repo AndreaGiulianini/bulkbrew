@@ -3,6 +3,7 @@ import { onMounted, ref } from "vue";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
 import { useSessionsStore } from "~/stores/sessions";
+import type { DeckSession } from "~~/shared/types";
 
 const sessions = useSessionsStore();
 const collection = useCollectionStore();
@@ -19,6 +20,10 @@ const dragOver = ref(false);
 onMounted(async () => {
   await Promise.all([sessions.refresh(), collection.load()]);
 });
+
+function cardCount(session: DeckSession): number {
+  return session.cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
+}
 
 async function open(sessionId: string) {
   const s = sessions.sessions.find((x) => x.id === sessionId);
@@ -236,7 +241,7 @@ async function importCollection() {
           <h2 class="font-semibold text-neutral-100 text-lg">Build a deck</h2>
           <p class="text-xs text-neutral-400 mt-1">
             <span v-if="collection.count">
-              Pick a legendary creature from your collection. BulkBrew auto-fills the
+              Pick a commander from your collection. BulkBrew auto-fills the
               rest using EDHREC's per-commander averages.
             </span>
             <span v-else>
@@ -284,7 +289,7 @@ async function importCollection() {
           >
             <div class="font-medium truncate">{{ s.name }}</div>
             <div class="text-xs text-neutral-500 truncate">
-              {{ s.commanderName }} · {{ s.cards.length }}/100 cards · updated {{ new Date(s.updatedAt).toLocaleString() }}
+              {{ s.commanderName }} · {{ cardCount(s) }}/100 cards · updated {{ new Date(s.updatedAt).toLocaleString() }}
             </div>
           </button>
           <button

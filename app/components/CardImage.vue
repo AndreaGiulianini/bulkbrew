@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 const props = defineProps<{
   name: string;
@@ -13,12 +13,16 @@ const props = defineProps<{
 
 const resolvedSize = computed(() => props.size ?? "normal");
 
+// The images use `crossorigin` so that the service worker can store them at
+// their real size: browsers count a cached response without CORS as about 7 MB,
+// and a full storage would stop the app from saving collections and decks.
+//
+// Images come only from the CDN, which has no rate limit. Without an ID the
+// template shows the card name: asking the Scryfall API for each image by name
+// gets the browser blocked after a few dozen cards.
 function buildSrc(size: "small" | "normal" | "large") {
-  if (props.scryfallId) {
-    const prefix = props.scryfallId.slice(0, 2);
-    return `https://cards.scryfall.io/${size}/front/${prefix[0]}/${prefix[1]}/${props.scryfallId}.jpg`;
-  }
-  return `https://api.scryfall.com/cards/named?format=image&exact=${encodeURIComponent(props.name)}&version=${size}`;
+  const id = props.scryfallId;
+  return id ? `https://cards.scryfall.io/${size}/front/${id[0]}/${id[1]}/${id}.jpg` : PLACEHOLDER;
 }
 
 // Transparent 488x680 SVG — an MTG card's aspect ratio. Sets layout
@@ -44,8 +48,12 @@ const anchor = ref<HTMLImageElement | null>(null);
 const previewStyle = ref<{ top: string; left: string } | null>(null);
 let observer: IntersectionObserver | null = null;
 
-onMounted(() => {
-  if (visible.value || !anchor.value) return;
+// The image element appears only once the card has an ID, which can be after
+// the component is mounted.
+watch(anchor, (el) => {
+  observer?.disconnect();
+  observer = null;
+  if (visible.value || !el) return;
   observer = new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -59,7 +67,7 @@ onMounted(() => {
     },
     { rootMargin: "300px" },
   );
-  observer.observe(anchor.value);
+  observer.observe(el);
 });
 
 onBeforeUnmount(() => {
@@ -99,8 +107,16 @@ function onLeave() {
 </script>
 
 <template>
+  <div
+    v-if="!scryfallId"
+    class="aspect-488/680 w-full rounded-lg bg-neutral-900 p-2 flex items-center justify-center text-center text-xs text-neutral-400"
+  >
+    {{ name }}
+  </div>
   <img
+    v-else
     ref="anchor"
+    crossorigin="anonymous"
     :src="currentSrc"
     :alt="name"
     loading="lazy"
@@ -113,6 +129,7 @@ function onLeave() {
   <Teleport v-if="hoverPreview" to="body">
     <img
       v-if="hovered && previewStyle"
+      crossorigin="anonymous"
       :src="previewSrc"
       :alt="name"
       class="fixed z-100 w-80 rounded-lg shadow-2xl pointer-events-none ring-1 ring-black/50"

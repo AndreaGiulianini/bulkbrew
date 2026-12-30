@@ -30,3 +30,15 @@ export function commanderFaceName(card: ScryfallCard | undefined): string {
   const legendary = faces.find((f) => /Legendary/i.test(f.type_line ?? ""));
   return legendary?.name ?? faces[0]?.name ?? card.name;
 }
+
+export function frontFaceName(name: string): string {
+  return name.split(" // ", 1)[0] ?? name;
+}
+
+// Key to compare card names from different sources. EDHREC lists double-faced
+// cards by front face ("Malakir Rebirth"), Scryfall and collection exports use
+// the full name ("Malakir Rebirth // Malakir Mire"), and plain-text lists can
+// have either one, often without accents.
+export function cardKey(name: string): string {
+  return frontFaceName(name).trim().toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+}

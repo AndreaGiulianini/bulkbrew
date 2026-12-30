@@ -23,6 +23,7 @@ export interface ScryfallCard {
   id: string;
   oracle_id?: string;
   name: string;
+  layout?: string;
   mana_cost?: string;
   cmc?: number;
   type_line: string;
