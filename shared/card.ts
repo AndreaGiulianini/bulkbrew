@@ -45,6 +45,7 @@ export interface ScryfallCard {
   set: string;
   collector_number: string;
   edhrec_rank?: number;
+  prices?: { eur: string | null; usd: string | null };
 }
 
 export function frontFaceName(name: string): string {

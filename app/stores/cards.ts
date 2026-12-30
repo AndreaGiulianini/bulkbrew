@@ -19,6 +19,11 @@ export const useCardsStore = defineStore("cards", {
   state: (): State => ({ byName: markRaw(new Map()) }),
 
   getters: {
+    find:
+      (s) =>
+      (name: string): Card | undefined =>
+        s.byName.get(cardKey(name)),
+
     // Every card that can be your commander, the most popular first
     commanders: (s): Card[] =>
       Array.from(s.byName.values())
@@ -59,6 +64,17 @@ export const useCardsStore = defineStore("cards", {
       );
     },
 
+    // The names that neither the card file nor Scryfall know, such as typos. Empty
+    // when they can't be checked.
+    async findUnknown(names: string[]): Promise<string[]> {
+      try {
+        await this.load(names);
+      } catch {
+        return [];
+      }
+      return names.filter((name) => asked.has(cardKey(name)) && !this.find(name));
+    },
+
     async loadFile() {
       const rows = await $fetch<Parameters<typeof fromRow>[0][]>(cardsUrl);
       this.byName = markRaw(
@@ -69,10 +85,6 @@ export const useCardsStore = defineStore("cards", {
           }),
         ),
       );
-    },
-
-    find(name: string): Card | undefined {
-      return this.byName.get(cardKey(name));
     },
   },
 });

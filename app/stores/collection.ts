@@ -32,9 +32,7 @@ export const useCollectionStore = defineStore("collection", {
     // The owned cards that can be your commander, the most popular first. Empty
     // until the card file is loaded.
     commanders(): Card[] {
-      return useCardsStore()
-        .commanders.filter((c) => this.nameSet.has(cardKey(c.name)))
-        .map((c) => ({ ...c, id: this.ownedByName.get(cardKey(c.name))?.scryfallId || c.id }));
+      return useCardsStore().commanders.filter((c) => this.nameSet.has(cardKey(c.name)));
     },
     // One entry per card name: printings are added together, so `quantity` is
     // the total owned (basic lands usually come from many sets).
@@ -160,12 +158,6 @@ export const useCollectionStore = defineStore("collection", {
 
     isOwned(name: string): boolean {
       return this.nameSet.has(cardKey(name));
-    },
-
-    // For EDHREC commander names, where "A // B" is a pair of partners and not
-    // a double-faced card: both must be owned.
-    isCommanderOwned(name: string): boolean {
-      return name.split(" // ").every((partner) => this.isOwned(partner));
     },
 
     getOwned(name: string): CollectionCard | undefined {

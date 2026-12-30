@@ -7,12 +7,14 @@ import { deleteCaches } from "~/utils/storage";
 //    per card (see CardImage.vue)
 //  - "scryfall-cards-json" and the Scryfall entries of IndexedDB: replaced by the
 //    card file (see stores/cards.ts)
+//  - "match" entries of IndexedDB: results of the old "Find best fit" page
 onMounted(() => {
   if ("caches" in window) {
     void caches.delete("scryfall-images");
     void caches.delete("scryfall-cards-json");
   }
   void deleteCaches("scryfall-");
+  void deleteCaches("match:");
 });
 </script>
 
@@ -28,9 +30,7 @@ onMounted(() => {
         </NuxtLink>
         <nav class="flex gap-3 sm:gap-4 text-xs sm:text-sm text-neutral-300">
           <NuxtLink to="/" class="hover:text-white">Sessions</NuxtLink>
-          <NuxtLink to="/commander" class="hover:text-white">New deck</NuxtLink>
-          <NuxtLink to="/explore" class="hover:text-white">Try any commander</NuxtLink>
-          <NuxtLink to="/match" class="hover:text-white">Find best fit</NuxtLink>
+          <NuxtLink to="/commander" class="hover:text-white">Commanders</NuxtLink>
           <NuxtLink to="/collection" class="hover:text-white">Collection</NuxtLink>
         </nav>
       </div>

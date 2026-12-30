@@ -1,65 +1,35 @@
 import { defineStore } from "pinia";
-import { getCommanderPage } from "~/utils/edhrec";
+import { BASIC_BY_COLOR, isLand, typeGroup } from "~/utils/card-types";
+import { buildDeck, DECK_SIZE, defaultRules } from "~/utils/deck-builder";
+import { getAverageDeck, getCommanderPage } from "~/utils/edhrec";
 import { cardKey, edhrecSlug } from "~/utils/slug";
 import { type Card, type CardRole, frontFaceName } from "~~/shared/card";
 import type {
+  AverageCard,
+  BuildRules,
   CategorizedRecs,
   DeckCard,
   DeckCardSource,
   DeckSession,
+  DeckSlot,
   DeckStats,
   EdhrecCard,
   EdhrecPage,
   EnrichedRec,
+  SlotPick,
 } from "~~/shared/types";
 import { useCardsStore } from "./cards";
 import { useCollectionStore } from "./collection";
 import { useSessionsStore } from "./sessions";
 
-export interface RoleTargets {
-  ramp: number;
-  draw: number;
-  removal: number;
-  wipe: number;
-}
-
-export interface BuildRules {
-  landTarget: number;
-  synergyWeight: number;
-  fillMissing: boolean;
-  maxCmc: number;
-  roleTargets: RoleTargets;
-}
-
-const DEFAULT_RULES: BuildRules = {
-  landTarget: 36,
-  synergyWeight: 0.5,
-  fillMissing: true,
-  maxCmc: 10,
-  // EDH casual baseline: 8 ramp / 8 draw / 5 removal / 2 wipes.
-  roleTargets: { ramp: 8, draw: 8, removal: 5, wipe: 2 },
-};
-
-const DEFICIT_ROLES = ["ramp", "draw", "removal", "wipe"] as const;
-
 interface State {
   session: DeckSession | null;
   edhrec: EdhrecPage | null;
+  averageDeck: AverageCard[] | null;
   loadingRecs: boolean;
-  autoFilling: boolean;
   error: string | null;
   showMissing: boolean;
-  rules: BuildRules;
 }
-
-const BASIC_BY_COLOR: Record<string, string> = {
-  W: "Plains",
-  U: "Island",
-  B: "Swamp",
-  R: "Mountain",
-  G: "Forest",
-  C: "Wastes",
-};
 
 const TYPE_ORDER = [
   "Commander",
@@ -74,61 +44,154 @@ const TYPE_ORDER = [
   "Other",
 ];
 
+const BASIC_NAMES = new Set(Object.values(BASIC_BY_COLOR));
+const LAND_CATEGORIES = new Set(["lands", "utilitylands"]);
+
+const SLOT_GROUPS = [
+  "Ramp",
+  "Card draw",
+  "Removal",
+  "Board wipes",
+  "Creatures",
+  "Other spells",
+  "Lands",
+];
+
 function inclusionPct(card: { num_decks?: number; potential_decks?: number }) {
   if (!card.num_decks || !card.potential_decks) return 0;
   return card.num_decks / card.potential_decks;
 }
 
-function classifyType(typeLine: string | undefined): string {
-  if (!typeLine) return "Other";
-  if (/Land/.test(typeLine)) return "Lands";
-  if (/Creature/.test(typeLine)) return "Creatures";
-  if (/Planeswalker/.test(typeLine)) return "Planeswalkers";
-  if (/Instant/.test(typeLine)) return "Instants";
-  if (/Sorcery/.test(typeLine)) return "Sorceries";
-  if (/Battle/.test(typeLine)) return "Battles";
-  if (/Artifact/.test(typeLine)) return "Artifacts";
-  if (/Enchantment/.test(typeLine)) return "Enchantments";
-  return "Other";
+// The card that is in the deck for a slot with its current pick, if there is one
+function pickedCard(slot: DeckSlot): DeckCard | null {
+  if (slot.pick === "buy") {
+    const { name, scryfallId, inclusion } = slot.ideal;
+    return { name, scryfallId, inclusion, category: "", fromCollection: false, source: "edhrec" };
+  }
+  if (!slot.owned) return null;
+  const { name, scryfallId, match } = slot.owned;
+  const source = match === "good" ? "substitute" : "filler";
+  return { name, scryfallId, category: "", fromCollection: true, source };
 }
 
-function isLandCard(card: Card | undefined): boolean {
-  return classifyType(card?.type) === "Lands";
+// Without card data the type comes from what the deck itself says
+function groupOf(card: DeckCard): string {
+  if (card.category === "commander") return "Commander";
+  const type = useCardsStore().find(card.name)?.type;
+  if (type) return typeGroup(type);
+  return BASIC_NAMES.has(card.name) || LAND_CATEGORIES.has(card.category) ? "Lands" : "Other";
+}
+
+function groupByType(cards: DeckCard[]) {
+  const manaValue = (c: DeckCard) => useCardsStore().find(c.name)?.manaValue ?? 0;
+  return TYPE_ORDER.map((group) => {
+    const list = cards
+      .filter((c) => groupOf(c) === group)
+      .sort((a, b) => manaValue(a) - manaValue(b) || a.name.localeCompare(b.name));
+    return { group, cards: list, count: countCards(list) };
+  }).filter(({ count }) => count > 0);
+}
+
+// The job of a card, to group the slots. A card with several jobs counts for the
+// rarest one.
+function jobOf(card: Card | undefined): string {
+  const type = typeGroup(card?.type);
+  if (type === "Lands") return "Lands";
+  if (card?.roles.includes("wipe")) return "Board wipes";
+  if (card?.roles.includes("removal")) return "Removal";
+  if (card?.roles.includes("draw")) return "Card draw";
+  if (card?.roles.includes("ramp")) return "Ramp";
+  return type === "Creatures" ? "Creatures" : "Other spells";
+}
+
+function countCards(cards: DeckCard[]): number {
+  return cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
 }
 
 export const useDeckStore = defineStore("deck", {
   state: (): State => ({
     session: null,
     edhrec: null,
+    averageDeck: null,
     loadingRecs: false,
-    autoFilling: false,
     error: null,
     showMissing: true,
-    rules: { ...DEFAULT_RULES },
   }),
 
   getters: {
-    deckSize(s): number {
-      return (s.session?.cards ?? []).reduce((n, c) => n + (c.quantity ?? 1), 0);
-    },
-    // How the current deck breaks down by source. Lets the UI show
-    // "X EDHREC picks / Y filler" alongside the raw deck size.
-    sourceBreakdown(s): { edhrec: number; filler: number; manual: number; commander: number } {
-      const out = { edhrec: 0, filler: 0, manual: 0, commander: 0 };
-      for (const c of s.session?.cards ?? []) {
-        const qty = c.quantity ?? 1;
-        const src = c.source ?? "manual";
-        if (src in out) out[src as keyof typeof out] += qty;
+    // The whole deck: the fixed cards and what is picked for each slot. Basic lands
+    // come from both, so they are added together.
+    deckCards(s): DeckCard[] {
+      const cards = new Map<string, DeckCard>();
+      const picked = (s.session?.slots ?? []).map(pickedCard).filter((c) => c !== null);
+      for (const card of [...(s.session?.cards ?? []), ...picked]) {
+        const key = cardKey(card.name);
+        const quantity = (cards.get(key)?.quantity ?? 0) + (card.quantity ?? 1);
+        cards.set(key, { ...card, ...cards.get(key), quantity });
       }
+      return [...cards.values()];
+    },
+    deckSize(): number {
+      return countCards(this.deckCards);
+    },
+    deckNames(): Set<string> {
+      return new Set(this.deckCards.map((c) => cardKey(c.name)));
+    },
+    sourceBreakdown(): Record<DeckCardSource, number> {
+      const out = { commander: 0, edhrec: 0, substitute: 0, filler: 0, manual: 0 };
+      for (const c of this.deckCards) out[c.source ?? "manual"] += c.quantity ?? 1;
       return out;
     },
-    deckNames(s): Set<string> {
-      return new Set((s.session?.cards ?? []).map((c) => cardKey(c.name)));
+    deckByType(): Array<{ group: string; cards: DeckCard[]; count: number }> {
+      return groupByType(this.deckCards);
     },
-    stats(s): DeckStats {
+    // Without the slots, which the page shows on their own
+    fixedByType(s): Array<{ group: string; cards: DeckCard[]; count: number }> {
+      return groupByType([...(s.session?.cards ?? [])]);
+    },
+    slotGroups(s): Array<{ label: string; slots: DeckSlot[] }> {
+      const cards = useCardsStore();
+      return SLOT_GROUPS.map((label) => ({
+        label,
+        slots: (s.session?.slots ?? []).filter((x) => jobOf(cards.find(x.ideal.name)) === label),
+      })).filter(({ slots }) => slots.length > 0);
+    },
+    // Slots whose card is to buy, the most useful first
+    slotsToBuy(s): DeckSlot[] {
+      return (s.session?.slots ?? []).filter((slot) => slot.pick === "buy");
+    },
+    // Names of all the cards to buy: also the commander and the cards added by hand,
+    // when they aren't in the collection
+    shoppingList(s): string[] {
+      const fixed = s.session?.slots ? s.session.cards.filter((c) => !c.fromCollection) : [];
+      return [...fixed.map((c) => c.name), ...this.slotsToBuy.map((slot) => slot.ideal.name)];
+    },
+    // Basic lands of the deck that aren't in the collection
+    missingBasics(): Array<{ name: string; quantity: number }> {
+      const collection = useCollectionStore();
+      return this.deckCards.flatMap(({ name, quantity = 1 }) => {
+        const missing = quantity - (collection.getOwned(name)?.quantity ?? 0);
+        return BASIC_NAMES.has(name) && missing > 0 ? [{ name, quantity: missing }] : [];
+      });
+    },
+    rules(s): BuildRules {
+      return s.session?.rules ?? defaultRules(s.edhrec ?? { container: {} }, s.averageDeck);
+    },
+    // How many cards with each job the average deck plays
+    roleTargets(s): Record<CardRole, number> | null {
+      if (!s.averageDeck) return null;
+      const cards = useCardsStore();
+      const targets = { ramp: 0, draw: 0, removal: 0, wipe: 0 };
+      for (const { name } of s.averageDeck) {
+        const card = cards.find(name);
+        if (card && !isLand(card)) for (const role of card.roles) targets[role] += 1;
+      }
+      return targets;
+    },
+    stats(): DeckStats {
       const cards = useCardsStore();
       const stats: DeckStats = {
-        total: 0,
+        total: this.deckSize,
         lands: 0,
         creatures: 0,
         instants: 0,
@@ -143,113 +206,30 @@ export const useDeckStore = defineStore("deck", {
         avgCmc: 0,
         roles: { ramp: 0, draw: 0, removal: 0, wipe: 0 },
       };
-      let cmcSum = 0;
-      let cmcCount = 0;
-
-      const landCategoryTags = new Set(["lands", "utilitylands"]);
-      for (const c of s.session?.cards ?? []) {
-        const qty = c.quantity ?? 1;
-        stats.total += qty;
-        const sc = cards.find(c.name);
-        let typeLine = sc?.type;
-        if (!typeLine) {
-          if (Object.values(BASIC_BY_COLOR).includes(c.name)) typeLine = "Basic Land";
-          else if (landCategoryTags.has(c.category)) typeLine = "Land";
-        }
-        const group = classifyType(typeLine);
-        const cmc = sc?.manaValue;
-        const identitySource = sc?.colors ?? [];
-
-        switch (group) {
-          case "Lands":
-            stats.lands += qty;
-            break;
-          case "Creatures":
-            stats.creatures += qty;
-            break;
-          case "Instants":
-            stats.instants += qty;
-            break;
-          case "Sorceries":
-            stats.sorceries += qty;
-            break;
-          case "Artifacts":
-            stats.artifacts += qty;
-            break;
-          case "Enchantments":
-            stats.enchantments += qty;
-            break;
-          case "Planeswalkers":
-            stats.planeswalkers += qty;
-            break;
-          case "Battles":
-            stats.battles += qty;
-            break;
-          default:
-            stats.other += qty;
-        }
-
-        if (group !== "Lands" && cmc !== undefined) {
-          const bucket = Math.min(7, Math.max(0, Math.floor(cmc)));
-          stats.curve[bucket] = (stats.curve[bucket] ?? 0) + qty;
-          cmcSum += cmc * qty;
-          cmcCount += qty;
-        }
-
-        if (identitySource.length === 0) stats.pips.C += qty;
-        else {
-          for (const color of identitySource) {
-            if (color in stats.pips) stats.pips[color as keyof typeof stats.pips] += qty;
-          }
-        }
+      let manaValues = 0;
+      let spells = 0;
+      for (const c of this.deckCards) {
+        const quantity = c.quantity ?? 1;
+        const card = cards.find(c.name);
+        const group = typeGroup(card?.type ?? (groupOf(c) === "Lands" ? "Land" : undefined));
+        stats[group.toLowerCase() as "lands" | "creatures" | "other"] += quantity;
+        if (!card) continue;
 
         // Lands are excluded: "destroy target" on a utility land is still removal
         // technically, but EDH convention counts roles against the spellbook, not
         // the mana base.
-        if (c.category !== "commander" && group !== "Lands" && sc) {
-          for (const r of sc.roles) stats.roles[r] += qty;
+        if (group !== "Lands") {
+          const bucket = Math.min(7, Math.max(0, Math.floor(card.manaValue)));
+          stats.curve[bucket] = (stats.curve[bucket] ?? 0) + quantity;
+          manaValues += card.manaValue * quantity;
+          spells += quantity;
+          if (c.category !== "commander") for (const r of card.roles) stats.roles[r] += quantity;
         }
+        if (!card.colors.length) stats.pips.C += quantity;
+        for (const color of card.colors) stats.pips[color as "W"] += quantity;
       }
-      stats.avgCmc = cmcCount > 0 ? cmcSum / cmcCount : 0;
+      stats.avgCmc = spells ? manaValues / spells : 0;
       return stats;
-    },
-    deckByType(s): Array<{ group: string; cards: DeckCard[]; count: number }> {
-      const cards = useCardsStore();
-      const landCategoryTags = new Set(["lands", "utilitylands"]);
-      const groups = new Map<string, DeckCard[]>();
-      for (const c of s.session?.cards ?? []) {
-        let group: string;
-        if (c.category === "commander") group = "Commander";
-        else {
-          const sc = cards.find(c.name);
-          if (sc) group = classifyType(sc.type);
-          else if (Object.values(BASIC_BY_COLOR).includes(c.name)) group = "Lands";
-          else if (landCategoryTags.has(c.category)) group = "Lands";
-          else group = "Other";
-        }
-        const list = groups.get(group) ?? [];
-        list.push(c);
-        groups.set(group, list);
-      }
-      const out: Array<{ group: string; cards: DeckCard[]; count: number }> = [];
-      for (const name of TYPE_ORDER) {
-        const list = groups.get(name);
-        if (!list) continue;
-        list.sort((a, b) => {
-          const scA = cards.find(a.name);
-          const scB = cards.find(b.name);
-          const cmcA = scA?.manaValue ?? 0;
-          const cmcB = scB?.manaValue ?? 0;
-          if (cmcA !== cmcB) return cmcA - cmcB;
-          return a.name.localeCompare(b.name);
-        });
-        out.push({
-          group: name,
-          cards: list,
-          count: list.reduce((n, c) => n + (c.quantity ?? 1), 0),
-        });
-      }
-      return out;
     },
     categories(state): CategorizedRecs[] {
       if (!state.edhrec) return [];
@@ -262,8 +242,8 @@ export const useDeckStore = defineStore("deck", {
         const owned: EnrichedRec[] = [];
         const missing: EnrichedRec[] = [];
         for (const cv of list.cardviews) {
-          const sc = cards.find(cv.name);
-          if (sc && !sc.colors.every((c) => colorId.has(c))) continue;
+          const card = cards.find(cv.name);
+          if (card && !card.colors.every((c) => colorId.has(c))) continue;
           const ownedCard = collection.getOwned(cv.name);
           const enriched: EnrichedRec = {
             ...cv,
@@ -281,49 +261,32 @@ export const useDeckStore = defineStore("deck", {
           else if (incl > 0.4 && topOwnedIncl < 0.15) m.buyAdvice = "high-synergy";
           else m.buyAdvice = "substitutable";
         }
-        owned.sort((a, b) => inclusionPct(b) - inclusionPct(a));
-        missing.sort((a, b) => inclusionPct(b) - inclusionPct(a));
+        const byInclusion = (a: EdhrecCard, b: EdhrecCard) => inclusionPct(b) - inclusionPct(a);
+        owned.sort(byInclusion);
+        missing.sort(byInclusion);
         return { category: list.tag, header: list.header, owned, missing };
       });
     },
   },
 
   actions: {
-    // `colorIdentity` is required because the autofill's color filter
-    // (and the `categories` getter) silently produces an empty deck when
-    // it's wrong. /commander gets it from the picked card's Scryfall
-    // data; /explore gets it from EDHREC's commander page.
-    //
-    // `ownedInCollection` defaults to true for back-compat with /commander.
-    // /explore passes it explicitly so the commander tile shows "not in
-    // collection" when appropriate.
-    //
-    // `slug` overrides the slug derived from `name`. Needed for
-    // commanders whose display name doesn't slugify to EDHREC's URL —
-    // most commonly MDFCs picked from the explore page's top list.
-    startSession(commander: {
-      name: string;
-      scryfallId?: string;
-      colorIdentity: string[];
-      ownedInCollection?: boolean;
-      slug?: string;
-    }) {
-      const id = `${edhrecSlug(commander.name)}-${Date.now()}`;
+    // Makes a new deck for a commander, builds it and saves it
+    async start(commander: Card) {
+      const owned = useCollectionStore().getOwned(commander.name);
+      const scryfallId = owned?.scryfallId || commander.id;
       const now = new Date().toISOString();
-      const owned = commander.ownedInCollection ?? true;
       this.session = {
-        id,
+        id: `${edhrecSlug(commander.name)}-${Date.now()}`,
         name: commander.name,
         commanderName: commander.name,
-        commanderScryfallId: commander.scryfallId,
-        commanderSlug: commander.slug,
-        colorIdentity: commander.colorIdentity,
+        commanderScryfallId: scryfallId,
+        colorIdentity: commander.colors,
         cards: [
           {
             name: commander.name,
-            scryfallId: commander.scryfallId,
+            scryfallId,
             category: "commander",
-            fromCollection: owned,
+            fromCollection: !!owned,
             source: "commander",
           },
         ],
@@ -331,11 +294,23 @@ export const useDeckStore = defineStore("deck", {
         updatedAt: now,
       };
       this.edhrec = null;
+      this.averageDeck = null;
+      try {
+        await this.loadRecs();
+        if (!this.edhrec) throw new Error(this.error ?? "EDHREC didn't answer.");
+        await this.loadCards();
+      } catch (err) {
+        this.session = null;
+        throw err;
+      }
+      this.build();
+      await this.save();
     },
 
     loadSession(session: DeckSession) {
       this.session = { ...session };
       this.edhrec = null;
+      this.averageDeck = null;
     },
 
     // Loads the card data of the deck and of the recommendations. Also fills in
@@ -345,8 +320,9 @@ export const useDeckStore = defineStore("deck", {
       const cards = useCardsStore();
       const recs = this.edhrec?.container?.json_dict?.cardlists ?? [];
       await cards.load([
-        ...this.session.cards.map((c) => c.name),
+        ...this.deckCards.map((c) => c.name),
         ...recs.flatMap((list) => list.cardviews.map((c) => c.name)),
+        ...(this.averageDeck ?? []).map((c) => c.name),
       ]);
       let mutated = false;
       for (const card of this.session.cards) {
@@ -359,26 +335,21 @@ export const useDeckStore = defineStore("deck", {
       if (mutated) await this.save();
     },
 
-    async fetchRecs() {
-      if (!this.session) return;
-      if (this.loadingRecs) return;
+    async loadRecs() {
+      if (!this.session || this.loadingRecs) return;
       this.loadingRecs = true;
       this.error = null;
       try {
-        // Session may carry a canonical EDHREC slug (set by /explore from
-        // the top-list `sanitized` field). Prefer it — for MDFCs the
-        // slug derived from `commanderName` won't match EDHREC's URL.
-        const s =
-          this.session.commanderSlug ?? edhrecSlug(frontFaceName(this.session.commanderName));
-        const data = await getCommanderPage(s);
-        if (!data) {
-          throw new Error(`EDHREC has no page for "${this.session.commanderName}".`);
-        }
-        this.edhrec = data;
-        this.rules = {
-          ...DEFAULT_RULES,
-          landTarget: Math.max(30, Math.min(42, data.land ?? DEFAULT_RULES.landTarget)),
-        };
+        const { commanderSlug, commanderName } = this.session;
+        const slug = commanderSlug ?? edhrecSlug(frontFaceName(commanderName));
+        const [page, averageDeck] = await Promise.all([
+          getCommanderPage(slug),
+          // The recommendations are enough to build a deck
+          getAverageDeck(slug).catch(() => null),
+        ]);
+        if (!page) throw new Error(`EDHREC has no page for "${commanderName}" yet.`);
+        this.edhrec = page;
+        this.averageDeck = averageDeck;
       } catch (err) {
         this.error = err instanceof Error ? err.message : String(err);
       } finally {
@@ -386,635 +357,130 @@ export const useDeckStore = defineStore("deck", {
       }
     },
 
-    // Returns true if the card was added, false if it was already in the deck
-    // (singleton-by-name, which matches EDH rules for non-basics and keeps the
-    // autofill dedup cheap). Callers pass `source` so the UI can tell EDHREC
-    // picks apart from `filler` picks. UI-triggered adds (recs panel, manual
-    // search) default to "manual".
+    // Builds the deck again with the current collection and rules. The cards added by
+    // hand stay, and so do the picks for the slots that are still there.
+    build(newRules?: BuildRules) {
+      if (!this.session || !this.edhrec) return;
+      const rules = newRules ?? this.rules;
+      const old = this.session.slots ?? [];
+      const bought = new Set(this.slotsToBuy.map((s) => cardKey(s.ideal.name)));
+      const buyAll = old.length > 0 && bought.size === old.length;
+      const { cards, slots } = buildDeck({
+        colors: this.session.colorIdentity,
+        page: this.edhrec,
+        averageDeck: this.averageDeck,
+        kept: this.session.cards.filter((c) => c.category === "commander" || c.source === "manual"),
+        owned: useCollectionStore().ownedByName,
+        find: useCardsStore().find,
+        rules,
+      });
+      for (const slot of slots) {
+        if (buyAll || bought.has(cardKey(slot.ideal.name))) slot.pick = "buy";
+      }
+      this.session = { ...this.session, cards, slots, rules };
+      this.touch();
+    },
+
+    pickSlot(slot: DeckSlot, pick: SlotPick) {
+      slot.pick = pick;
+      this.touch();
+    },
+
+    // Buys the `amount` most useful cards and fills the other slots
+    buyMostUseful(amount: number) {
+      this.session?.slots?.forEach((slot, i) => {
+        slot.pick = i < amount ? "buy" : "fill";
+      });
+      this.touch();
+    },
+
+    // Adds a card by hand. In a full deck it takes the place of the least useful slot.
     addCard(card: {
       name: string;
       category: string;
       scryfallId?: string;
       fromCollection: boolean;
       inclusion?: number;
-      source?: DeckCardSource;
-    }): boolean {
-      if (!this.session) return false;
-      if (this.deckNames.has(cardKey(card.name))) return false;
-      this.session.cards.push({ ...card, quantity: 1, source: card.source ?? "manual" });
-      this.session.updatedAt = new Date().toISOString();
-      return true;
+    }) {
+      if (!this.session || this.deckNames.has(cardKey(card.name))) return;
+      const slots = this.session.slots ?? [];
+      const own = slots.find((s) => cardKey(s.ideal.name) === cardKey(card.name));
+      if (own && !card.fromCollection) return this.pickSlot(own, "buy");
+
+      this.session.cards.push({ ...card, quantity: 1, source: "manual" });
+      if (own) this.dropSlot(own);
+      else if (this.deckSize > DECK_SIZE) {
+        const cards = useCardsStore();
+        const land = isLand(cards.find(card.name));
+        const sameKind = slots.filter((s) => isLand(cards.find(s.ideal.name)) === land);
+        const value = (s: DeckSlot) => (s.pick === "buy" ? 2 : s.owned?.match === "good" ? 1 : 0);
+        // The slots go from the most to the least useful
+        const [weakest] = (sameKind.length ? sameKind : [...slots])
+          .reverse()
+          .sort((a, b) => value(a) - value(b));
+        if (weakest) this.dropSlot(weakest);
+      }
+      this.touch();
     },
 
+    // Removes a card from the deck. When it comes from a slot, a card to buy makes way
+    // for the owned one, and an owned card takes the slot away with it.
     removeCard(name: string) {
       if (!this.session) return;
-      if (cardKey(name) === cardKey(this.session.commanderName)) return;
-      this.session.cards = this.session.cards.filter((c) => cardKey(c.name) !== cardKey(name));
-      this.session.updatedAt = new Date().toISOString();
+      const isIt = (c: { name: string }) => cardKey(c.name) === cardKey(name);
+      const { cards, slots = [] } = this.session;
+      if (cards.some(isIt)) {
+        this.session.cards = cards.filter((c) => c.category === "commander" || !isIt(c));
+      } else {
+        const slot = slots.find((s) => isIt(s.pick === "buy" ? s.ideal : (s.owned ?? s.ideal)));
+        if (slot?.pick === "buy") slot.pick = "fill";
+        else if (slot) this.dropSlot(slot);
+      }
+      this.touch();
+    },
+
+    dropSlot(slot: DeckSlot) {
+      if (!this.session?.slots) return;
+      this.session.slots = this.session.slots.filter((s) => s !== slot);
     },
 
     removeAllNonCommander() {
       if (!this.session) return;
-      const cmdr = cardKey(this.session.commanderName);
-      this.session.cards = this.session.cards.filter((c) => cardKey(c.name) === cmdr);
-      this.session.updatedAt = new Date().toISOString();
-    },
-
-    autoFillFromCollection() {
-      if (!this.session || !this.edhrec) return;
-      if (this.autoFilling) return;
-      this.autoFilling = true;
-      try {
-        this._autoFillImpl();
-      } finally {
-        this.autoFilling = false;
-      }
-    },
-
-    _autoFillImpl() {
-      if (!this.session || !this.edhrec) return;
-      const cards = useCardsStore();
-      const collection = useCollectionStore();
-      const colorId = new Set(this.session.colorIdentity);
-      const DECK_TOTAL = 100;
-
-      const edhrec = this.edhrec;
-      const lists = edhrec.container?.json_dict?.cardlists ?? [];
-      const landCategories = new Set(["lands", "utilitylands"]);
-
-      // Local mirrors of session.cards state so hot paths don't hit the
-      // expensive `stats` / `deckNames` / `deckSize` getters (each walks
-      // every deck card). We maintain them alongside each `addCard` call.
-      const localDeckNames = new Set<string>(this.session.cards.map((c) => cardKey(c.name)));
-      let localSize = this.session.cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
-      let landsAdded = 0;
-      for (const c of this.session.cards) {
-        const sc = cards.find(c.name);
-        if (isLandCard(sc)) landsAdded += c.quantity ?? 1;
-      }
-
-      const rules = this.rules;
-      // User-overridable land target. Falls through to EDHREC-derived default set
-      // in fetchRecs.
-      const LAND_TARGET = Math.max(20, Math.min(45, rules.landTarget));
-
-      // Per-category targets derived from EDHREC's per-commander composition.
-      // For commanders where EDHREC data is missing, fall back to a generic EDH shape.
-      const artifactTotal = edhrec.artifact ?? 15;
-      const targets: Record<string, number> = {
-        creatures: edhrec.creature ?? 28,
-        instants: edhrec.instant ?? 10,
-        sorceries: edhrec.sorcery ?? 8,
-        enchantments: edhrec.enchantment ?? 5,
-        planeswalkers: edhrec.planeswalker ?? 2,
-        battles: edhrec.battle ?? 0,
-        manaartifacts: Math.round(artifactTotal * 0.6),
-        utilityartifacts: Math.round(artifactTotal * 0.4),
-        // Overlay categories (cards also counted in the type-bucket above). Small
-        // targets bias the filler toward commander-specific signature picks.
-        gamechangers: 2,
-        highliftcards: 3,
-        topcards: 3,
-      };
-
-      // Role / curve bookkeeping — used both by the Step 3.5 deficit pass and
-      // as tiebreakers in the Step 3b / Step 4 score function. Counts start
-      // from whatever Step 3 put in the deck (the commander is skipped).
-      const roleCounts: Record<CardRole, number> = {
-        ramp: 0,
-        draw: 0,
-        removal: 0,
-        wipe: 0,
-      };
-      const rolesOf = (name: string): CardRole[] => cards.find(name)?.roles ?? [];
-      const bumpRoles = (name: string) => {
-        for (const r of rolesOf(name)) roleCounts[r] += 1;
-      };
-      // Curve target: EDHREC's per-commander mana_curve panel is a simple
-      // {cmc: avgCount} histogram. When it's missing, we fall back to a flat
-      // target so the bonus becomes a no-op.
-      const curveTarget: Record<number, number> = {};
-      if (edhrec.panels?.mana_curve) {
-        for (const [k, v] of Object.entries(edhrec.panels.mana_curve)) {
-          const bucket = Math.min(7, Number(k));
-          curveTarget[bucket] = (curveTarget[bucket] ?? 0) + Number(v);
-        }
-      }
-      const curveCounts: Record<number, number> = {};
-
-      // Sort score: inclusion dominates (staples matter), synergy adds a bonus
-      // for on-archetype cards, plus two tiebreakers — a small role bonus that
-      // prefers cards covering still-missing roles, and a curve bonus that
-      // prefers cards whose CMC bucket is below the commander's target curve.
-      const synWeight = Math.max(0, Math.min(1, rules.synergyWeight));
-      const score = (c: {
-        name?: string;
-        num_decks?: number;
-        potential_decks?: number;
-        synergy?: number;
-      }) => {
-        const incl = inclusionPct(c);
-        const syn = Math.max(0, Math.min(1, c.synergy ?? 0));
-        let base = incl + synWeight * syn;
-        if (c.name) {
-          for (const r of rolesOf(c.name)) {
-            if (roleCounts[r] < rules.roleTargets[r]) {
-              base += 0.1;
-            }
-          }
-          const sc = cards.find(c.name);
-          if (sc?.manaValue !== undefined) {
-            const bucket = Math.min(7, Math.max(0, Math.floor(sc.manaValue)));
-            const deficit = (curveTarget[bucket] ?? 0) - (curveCounts[bucket] ?? 0);
-            if (deficit > 0) base += 0.05;
-          }
-        }
-        return base;
-      };
-      const bumpCurve = (name: string) => {
-        const sc = cards.find(name);
-        if (sc?.manaValue === undefined) return;
-        const bucket = Math.min(7, Math.max(0, Math.floor(sc.manaValue)));
-        curveCounts[bucket] = (curveCounts[bucket] ?? 0) + 1;
-      };
-
-      // Per-type caps derived from EDHREC's top-level composition. These bound
-      // how many of each Scryfall type we'll include so the generic / overlay
-      // EDHREC categories (gamechangers, topcards, highliftcards — most of
-      // which happen to be artifacts) can't flood a non-artifact deck with 25+
-      // mana rocks and utility artifacts.
-      const typeCaps: Record<string, number> = {
-        Creatures: edhrec.creature ?? 28,
-        Instants: edhrec.instant ?? 10,
-        Sorceries: edhrec.sorcery ?? 8,
-        Artifacts: edhrec.artifact ?? 15,
-        Enchantments: edhrec.enchantment ?? 5,
-        Planeswalkers: edhrec.planeswalker ?? 2,
-        Battles: edhrec.battle ?? 0,
-      };
-      const typeCounts: Record<string, number> = {};
-      const typeOf = (name: string): string => {
-        const sc = cards.find(name);
-        return classifyType(sc?.type);
-      };
-      // Seed counts from whatever is already in the deck (usually just the
-      // commander after startSession, but could include an imported deck).
-      for (const c of this.session.cards) {
-        if (c.category === "commander") continue;
-        const t = typeOf(c.name);
-        typeCounts[t] = (typeCounts[t] ?? 0) + (c.quantity ?? 1);
-        for (const r of rolesOf(c.name)) roleCounts[r] += c.quantity ?? 1;
-        const sc = cards.find(c.name);
-        if (sc?.manaValue !== undefined && !isLandCard(sc)) {
-          const bucket = Math.min(7, Math.max(0, Math.floor(sc.manaValue)));
-          curveCounts[bucket] = (curveCounts[bucket] ?? 0) + (c.quantity ?? 1);
-        }
-      }
-      const wouldExceedTypeCap = (name: string): boolean => {
-        const t = typeOf(name);
-        const cap = typeCaps[t];
-        if (cap === undefined) return false;
-        return (typeCounts[t] ?? 0) >= cap;
-      };
-      const bumpTypeCount = (name: string): void => {
-        const t = typeOf(name);
-        typeCounts[t] = (typeCounts[t] ?? 0) + 1;
-      };
-
-      // Step 1: Add EDHREC non-basic lands (owned, all of them up to LAND_TARGET)
-      for (const list of lists) {
-        if (!landCategories.has(list.tag)) continue;
-        const candidates = list.cardviews
-          .filter((c) => {
-            if (localDeckNames.has(cardKey(c.name))) return false;
-            return collection.isOwned(c.name);
-          })
-          .sort((a, b) => score(b) - score(a));
-        for (const c of candidates) {
-          if (landsAdded >= LAND_TARGET) break;
-          const ownedCard = collection.getOwned(c.name);
-          const added = this.addCard({
-            name: c.name,
-            category: list.tag,
-            scryfallId: ownedCard?.scryfallId,
-            fromCollection: true,
-            inclusion: inclusionPct(c),
-            source: "edhrec",
-          });
-          if (!added) continue;
-          localDeckNames.add(cardKey(c.name));
-          localSize += 1;
-          landsAdded += 1;
-        }
-      }
-
-      // Step 2: Reserve the full LAND_TARGET regardless of what's owned. Any gap will
-      // be filled later by unowned EDHREC lands and basics (marked as missing). Without
-      // this reservation, a small basic-land collection causes the non-land budget to
-      // balloon and crowd out the lands we still need to add.
-      const landsToReserve = Math.max(0, LAND_TARGET - landsAdded);
-      const nonLandBudget = DECK_TOTAL - localSize - landsToReserve;
-
-      // A card is castable in this deck if every color in its identity is in the
-      // commander's identity AND it doesn't require colorless {C} pips (which most
-      // decks can't produce). Colorless decks skip the {C} check.
-      const isColorlessCommander = colorId.size === 0;
-      const maxCmc = Math.max(0, Math.min(20, rules.maxCmc));
-      const passesCmc = (sc: Card | undefined): boolean => {
-        if (!sc) return true;
-        if (isLandCard(sc)) return true;
-        return sc.manaValue <= maxCmc;
-      };
-      const isCastable = (sc: Card | undefined): boolean => {
-        if (!sc) return true;
-        if (!sc.colors.every((x) => colorId.has(x))) return false;
-        if (!isColorlessCommander && sc.needsColorless) return false;
-        if (!passesCmc(sc)) return false;
-        return true;
-      };
-      const isEdhrecCastable = (c: { name: string }): boolean => {
-        const sc = cards.find(c.name);
-        if (!sc) return true;
-        if (!sc.colors.every((x) => colorId.has(x))) return false;
-        if (!isColorlessCommander && sc.needsColorless) return false;
-        if (!passesCmc(sc)) return false;
-        return true;
-      };
-
-      // Step 3: Fill non-land slots from EDHREC category targets
-      let nonLandAdded = 0;
-      for (const list of lists) {
-        if (landCategories.has(list.tag)) continue;
-        const target = targets[list.tag] ?? 0;
-        if (target === 0) continue;
-        const candidates = list.cardviews
-          .filter((c) => {
-            if (localDeckNames.has(cardKey(c.name))) return false;
-            if (!isEdhrecCastable(c)) return false;
-            return collection.isOwned(c.name);
-          })
-          .sort((a, b) => score(b) - score(a));
-
-        let addedThisCat = 0;
-        for (const c of candidates) {
-          if (addedThisCat >= target) break;
-          if (nonLandAdded >= nonLandBudget) break;
-          const ownedCard = collection.getOwned(c.name);
-          const added = this.addCard({
-            name: c.name,
-            category: list.tag,
-            scryfallId: ownedCard?.scryfallId,
-            fromCollection: true,
-            inclusion: inclusionPct(c),
-            source: "edhrec",
-          });
-          if (!added) continue;
-          localDeckNames.add(cardKey(c.name));
-          localSize += 1;
-          bumpTypeCount(c.name);
-          bumpRoles(c.name);
-          bumpCurve(c.name);
-          addedThisCat++;
-          nonLandAdded++;
-        }
-        if (nonLandAdded >= nonLandBudget) break;
-      }
-
-      // Step 3.5: Role-deficit fill. After the per-type EDHREC targets have
-      // established the deck's character, make sure the functional baseline is
-      // there — ramp, draw, removal, wipes — before the generic spill runs.
-      // Without this a Juri deck would finish as "right shape, unplayable
-      // because it only has 3 ramp spells and no board wipe".
-      for (const role of DEFICIT_ROLES) {
-        if (nonLandAdded >= nonLandBudget) break;
-        const target = rules.roleTargets[role];
-        let deficit = target - roleCounts[role];
-        if (deficit <= 0) continue;
-
-        const candidates: EdhrecCard[] = [];
-        const seen = new Set<string>();
-        for (const list of lists) {
-          if (landCategories.has(list.tag)) continue;
-          for (const c of list.cardviews) {
-            const key = cardKey(c.name);
-            if (seen.has(key)) continue;
-            if (localDeckNames.has(key)) continue;
-            if (!isEdhrecCastable(c)) continue;
-            if (!collection.isOwned(c.name)) continue;
-            if (wouldExceedTypeCap(c.name)) continue;
-            if (!rolesOf(c.name).includes(role)) continue;
-            seen.add(key);
-            candidates.push(c);
-          }
-        }
-        candidates.sort((a, b) => score(b) - score(a));
-
-        for (const c of candidates) {
-          if (deficit <= 0 || nonLandAdded >= nonLandBudget) break;
-          const ownedCard = collection.getOwned(c.name);
-          const added = this.addCard({
-            name: c.name,
-            category: `role:${role}`,
-            scryfallId: ownedCard?.scryfallId,
-            fromCollection: true,
-            inclusion: inclusionPct(c),
-            source: "edhrec",
-          });
-          if (!added) continue;
-          localDeckNames.add(cardKey(c.name));
-          localSize += 1;
-          bumpTypeCount(c.name);
-          bumpRoles(c.name);
-          bumpCurve(c.name);
-          deficit--;
-          nonLandAdded++;
-        }
-      }
-
-      // Step 3b: Spill any remaining owned EDHREC-recommended cards past per-category
-      // targets. Cards suggested for this commander are always preferred over cards
-      // that just have a good global edhrec_rank. Respects per-type caps so overlay
-      // tags (gamechangers / topcards / highliftcards — often dominated by artifacts)
-      // don't push a single type past its EDHREC-averaged count.
-      if (nonLandAdded < nonLandBudget) {
-        const spill: Array<{ cv: EdhrecCard; tag: string }> = [];
-        for (const list of lists) {
-          if (landCategories.has(list.tag)) continue;
-          for (const c of list.cardviews) {
-            if (localDeckNames.has(cardKey(c.name))) continue;
-            if (!isEdhrecCastable(c)) continue;
-            if (!collection.isOwned(c.name)) continue;
-            spill.push({ cv: c, tag: list.tag });
-          }
-        }
-        spill.sort((a, b) => score(b.cv) - score(a.cv));
-        const seen = new Set<string>();
-        for (const { cv, tag } of spill) {
-          const key = cardKey(cv.name);
-          if (seen.has(key)) continue;
-          seen.add(key);
-          if (nonLandAdded >= nonLandBudget) break;
-          if (localDeckNames.has(key)) continue;
-          if (wouldExceedTypeCap(cv.name)) continue;
-          const ownedCard = collection.getOwned(cv.name);
-          const added = this.addCard({
-            name: cv.name,
-            category: tag,
-            scryfallId: ownedCard?.scryfallId,
-            fromCollection: true,
-            inclusion: inclusionPct(cv),
-            source: "edhrec",
-          });
-          if (!added) continue;
-          localDeckNames.add(key);
-          localSize += 1;
-          bumpTypeCount(cv.name);
-          bumpRoles(cv.name);
-          bumpCurve(cv.name);
-          nonLandAdded++;
-        }
-      }
-
-      // Step 4: If non-land budget not exhausted, fill with any owned non-land card
-      // by edhrec_rank. Non-basic lands outside EDHREC are NEVER added. Type caps
-      // apply here too — without them, Step 4 sorts by global edhrec_rank which
-      // puts Sol Ring / Arcane Signet / other mana rocks at the top and would
-      // flood the deck with artifacts regardless of the commander's archetype.
-      const remainingNonLand = (): Array<{
-        card: (typeof collection.cards)[number];
-        sc: Card;
-      }> => {
-        const out = [];
-        for (const c of collection.cards) {
-          if (localDeckNames.has(cardKey(c.name))) continue;
-          const sc = cards.find(c.name);
-          if (!sc) continue;
-          if (isLandCard(sc)) continue;
-          if (!isCastable(sc)) continue;
-          out.push({ card: c, sc });
-        }
-        out.sort((a, b) => a.sc.rank - b.sc.rank);
-        return out;
-      };
-      if (nonLandAdded < nonLandBudget) {
-        for (const { card, sc } of remainingNonLand()) {
-          if (nonLandAdded >= nonLandBudget) break;
-          if (wouldExceedTypeCap(card.name)) continue;
-          const added = this.addCard({
-            name: card.name,
-            category: classifyType(sc?.type).toLowerCase(),
-            scryfallId: card.scryfallId,
-            fromCollection: true,
-            source: "filler",
-          });
-          if (!added) continue;
-          localDeckNames.add(cardKey(card.name));
-          localSize += 1;
-          bumpTypeCount(card.name);
-          bumpRoles(card.name);
-          bumpCurve(card.name);
-          nonLandAdded++;
-        }
-      }
-
-      // Step 4.5: If the per-type caps summed to less than the non-land budget
-      // (common when EDHREC's averages for this commander are tight), fall
-      // through without the cap so the deck still hits 99 non-commander slots.
-      if (nonLandAdded < nonLandBudget) {
-        for (const { card, sc } of remainingNonLand()) {
-          if (nonLandAdded >= nonLandBudget) break;
-          const added = this.addCard({
-            name: card.name,
-            category: classifyType(sc?.type).toLowerCase(),
-            scryfallId: card.scryfallId,
-            fromCollection: true,
-            source: "filler",
-          });
-          if (!added) continue;
-          localDeckNames.add(cardKey(card.name));
-          localSize += 1;
-          bumpTypeCount(card.name);
-          bumpRoles(card.name);
-          bumpCurve(card.name);
-          nonLandAdded++;
-        }
-      }
-
-      // Step 5: Pad with owned basic lands up to LAND_TARGET (or until owned runs out)
-      this.padOwnedBasicLands(LAND_TARGET);
-
-      if (rules.fillMissing) {
-        // Step 6: If still short on lands, fall back to unowned EDHREC non-basic
-        // lands (marked as missing). `padOwnedBasicLands` above may have stacked
-        // basics into a single entry with quantity > 1, so we resync from truth
-        // once here (cheap, <100 cards) and then track incrementally.
-        let currentLands = this.session.cards.reduce((n, c) => {
-          const sc = cards.find(c.name);
-          const isLand = isLandCard(sc) || c.category === "lands" || c.category === "utilitylands";
-          return isLand ? n + (c.quantity ?? 1) : n;
-        }, 0);
-
-        for (const list of lists) {
-          if (!landCategories.has(list.tag)) continue;
-          if (currentLands >= LAND_TARGET) break;
-          const candidates = list.cardviews
-            .filter((c) => {
-              if (localDeckNames.has(cardKey(c.name))) return false;
-              if (!isEdhrecCastable(c)) return false;
-              return !collection.isOwned(c.name);
-            })
-            .sort((a, b) => score(b) - score(a));
-          for (const c of candidates) {
-            if (currentLands >= LAND_TARGET) break;
-            // Carry Scryfall's ID through from the EDHREC cardview (it's
-            // the same card, just unowned) so the "missing to buy" tile
-            // has an image.
-            const scId = c.id ?? cards.find(c.name)?.id;
-            const added = this.addCard({
-              name: c.name,
-              category: list.tag,
-              scryfallId: scId,
-              fromCollection: false,
-              inclusion: inclusionPct(c),
-              source: "edhrec",
-            });
-            if (!added) continue;
-            localDeckNames.add(cardKey(c.name));
-            currentLands += 1;
-          }
-        }
-
-        // Step 7: If still short, top off with basic lands regardless of ownership
-        // (marked as missing for any beyond what the collection holds).
-        this.padBasicLands(LAND_TARGET);
-      }
-    },
-
-    setRules(patch: Partial<BuildRules>) {
-      this.rules = { ...this.rules, ...patch };
-    },
-
-    rebuildDeck() {
-      if (!this.session || !this.edhrec) return;
-      this.removeAllNonCommander();
-      this.autoFillFromCollection();
-    },
-
-    resetRulesFromEdhrec() {
-      this.rules = {
-        ...DEFAULT_RULES,
-        landTarget: Math.max(30, Math.min(42, this.edhrec?.land ?? DEFAULT_RULES.landTarget)),
-      };
-    },
-
-    padBasicLands(landTarget: number) {
-      if (!this.session) return;
-      const collection = useCollectionStore();
-      let needed = landTarget - this.stats.lands;
-      if (needed <= 0) return;
-
-      const colors = this.session.colorIdentity.length ? [...this.session.colorIdentity] : ["C"];
-      const perColor = Math.ceil(needed / colors.length);
-
-      for (const color of colors) {
-        if (needed <= 0) break;
-        const name = BASIC_BY_COLOR[color];
-        if (!name) continue;
-        const wanted = Math.min(perColor, needed);
-        if (wanted <= 0) continue;
-
-        const owned = collection.getOwned(name);
-        const ownedQty = owned?.quantity ?? 0;
-        const existing = this.session.cards.find((c) => cardKey(c.name) === cardKey(name));
-        const existingQty = existing?.quantity ?? 0;
-        const newTotal = existingQty + wanted;
-        const fullyOwned = ownedQty >= newTotal;
-
-        if (existing) {
-          existing.quantity = newTotal;
-          existing.fromCollection = fullyOwned;
-        } else {
-          this.session.cards.push({
-            name,
-            scryfallId: owned?.scryfallId,
-            category: "lands",
-            fromCollection: fullyOwned,
-            quantity: wanted,
-            source: "filler",
-          });
-        }
-        needed -= wanted;
-      }
-      this.session.updatedAt = new Date().toISOString();
-    },
-
-    padOwnedBasicLands(landTarget: number) {
-      if (!this.session) return;
-      const collection = useCollectionStore();
-      const currentLands = this.stats.lands;
-      let needed = landTarget - currentLands;
-      if (needed <= 0) return;
-
-      const colors = this.session.colorIdentity.length ? [...this.session.colorIdentity] : ["C"];
-
-      // Target basics per color, proportional to color identity size
-      const perColor = Math.ceil(needed / colors.length);
-      for (const color of colors) {
-        if (needed <= 0) break;
-        const name = BASIC_BY_COLOR[color];
-        if (!name) continue;
-        const owned = collection.getOwned(name);
-        if (!owned || owned.quantity <= 0) continue;
-        const existing = this.session.cards.find((c) => cardKey(c.name) === cardKey(name));
-        const spare = owned.quantity - (existing?.quantity ?? 0);
-        const wanted = Math.min(perColor, needed, spare);
-        if (wanted <= 0) continue;
-
-        if (existing) {
-          existing.quantity = (existing.quantity ?? 1) + wanted;
-        } else {
-          this.session.cards.push({
-            name,
-            scryfallId: owned.scryfallId,
-            category: "lands",
-            fromCollection: true,
-            quantity: wanted,
-            source: "filler",
-          });
-        }
-        needed -= wanted;
-      }
-      this.session.updatedAt = new Date().toISOString();
+      this.session.cards = this.session.cards.filter((c) => c.category === "commander");
+      this.session.slots = [];
+      this.touch();
     },
 
     renameSession(name: string) {
       if (!this.session) return;
       this.session.name = name;
-      this.session.updatedAt = new Date().toISOString();
+      this.touch();
+    },
+
+    // The deck page saves when this date changes
+    touch() {
+      if (this.session) this.session.updatedAt = new Date().toISOString();
     },
 
     async save() {
       if (!this.session) return;
-      const sessions = useSessionsStore();
-      await sessions.upsert({ ...this.session });
+      await useSessionsStore().upsert({ ...this.session });
     },
 
     exportText(): string {
       if (!this.session) return "";
-      const lines: string[] = [];
-      lines.push(`// ${this.session.name}`);
-      lines.push(`// Commander: ${this.session.commanderName}`);
-      lines.push(`// Total: ${this.deckSize}/100`);
-      lines.push("");
-      lines.push(`1 ${this.session.commanderName}`);
-      lines.push("");
-      const byGroup = this.deckByType;
-      for (const grp of byGroup) {
-        if (grp.group === "Commander") continue;
-        lines.push(`// ${grp.group} (${grp.count})`);
-        for (const c of grp.cards) {
-          lines.push(`${c.quantity ?? 1} ${c.name}`);
-        }
+      const lines = [
+        `// ${this.session.name}`,
+        `// Commander: ${this.session.commanderName}`,
+        `// Total: ${this.deckSize}/${DECK_SIZE}`,
+        "",
+        `1 ${this.session.commanderName}`,
+        "",
+      ];
+      for (const { group, cards, count } of this.deckByType) {
+        if (group === "Commander") continue;
+        lines.push(`// ${group} (${count})`);
+        for (const c of cards) lines.push(`${c.quantity ?? 1} ${c.name}`);
         lines.push("");
       }
       return lines.join("\n");

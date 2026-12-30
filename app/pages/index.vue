@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
+import { useCardsStore } from "~/stores/cards";
 import { useCollectionStore } from "~/stores/collection";
 import { useDeckStore } from "~/stores/deck";
 import { useSessionsStore } from "~/stores/sessions";
 import type { DeckSession } from "~~/shared/types";
 
 const sessions = useSessionsStore();
+const cards = useCardsStore();
 const collection = useCollectionStore();
 const deck = useDeckStore();
 
@@ -21,8 +23,9 @@ onMounted(async () => {
   await Promise.all([sessions.refresh(), collection.load()]);
 });
 
-function cardCount(session: DeckSession): number {
-  return session.cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
+function cardCount({ cards, slots = [] }: DeckSession): number {
+  const fixed = cards.reduce((n, c) => n + (c.quantity ?? 1), 0);
+  return fixed + slots.filter((s) => s.pick === "buy" || s.owned).length;
 }
 
 async function open(sessionId: string) {
@@ -75,8 +78,11 @@ async function importCollection() {
   importing.value = true;
   try {
     const { notFound } = await collection.importFromText(collectionText.value);
+    const unknown = await cards.findUnknown(collection.cards.map((c) => c.name));
     importedAt.value = new Date().toLocaleTimeString();
-    importNotFound.value = notFound;
+    importNotFound.value = [...notFound, ...unknown];
+    // With names to check, stay here so that the user sees them
+    if (!importNotFound.value.length) await navigateTo("/commander");
   } catch (err) {
     importError.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -109,10 +115,9 @@ async function importCollection() {
         Turn your bulk into Commander decks
       </h1>
       <p class="text-neutral-300 text-sm sm:text-base mt-1 max-w-2xl">
-        BulkBrew reads your card collection and builds playable EDH decks around any
-        commander you own, using EDHREC's per-commander averages so the mana base,
-        curve, and card types come out right. Cards you don't have are flagged as
-        missing so you know exactly what to buy.
+        BulkBrew tells you which decks you are closest to, starting from EDHREC's average deck
+        for each commander. Then you fill the gaps with cards from your bulk and play, or see
+        what to buy and what it costs.
       </p>
       <ol class="mt-4 grid gap-3 sm:grid-cols-3 text-sm">
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
@@ -123,12 +128,12 @@ async function importCollection() {
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
           <div class="text-amber-400 text-xs uppercase tracking-wider">2. Choose</div>
           <div class="text-neutral-200 font-medium mt-0.5">A commander</div>
-          <div class="text-neutral-500 text-xs mt-1">Pick a legendary from your collection, ordered by EDHREC popularity.</div>
+          <div class="text-neutral-500 text-xs mt-1">See how much of each deck you already own.</div>
         </li>
         <li class="rounded-lg bg-black/30 border border-neutral-800 p-3">
           <div class="text-sky-400 text-xs uppercase tracking-wider">3. Build</div>
-          <div class="text-neutral-200 font-medium mt-0.5">Auto-fill &amp; refine</div>
-          <div class="text-neutral-500 text-xs mt-1">Tune land count, synergy, CMC, and see exactly what's missing.</div>
+          <div class="text-neutral-200 font-medium mt-0.5">Fill or buy</div>
+          <div class="text-neutral-500 text-xs mt-1">Choose for each missing card: a substitute you own, or the card to buy.</div>
         </li>
       </ol>
     </section>
@@ -214,13 +219,14 @@ async function importCollection() {
         class="mt-3 rounded-sm border border-amber-500/40 bg-amber-950/30 p-3 text-xs"
       >
         <div class="text-amber-300 font-semibold mb-1">
-          ⚠ {{ importNotFound.length }} card{{ importNotFound.length === 1 ? "" : "s" }} couldn't be matched on Scryfall and were skipped:
+          ⚠ {{ importNotFound.length }} card{{ importNotFound.length === 1 ? "" : "s" }} couldn't be recognized and won't be used:
         </div>
         <div class="text-neutral-300 wrap-break-word">
           {{ importNotFound.slice(0, 15).join(", ") }}{{ importNotFound.length > 15 ? `, … (+${importNotFound.length - 15} more)` : "" }}
         </div>
         <div class="text-neutral-500 mt-1">
-          Double-check spelling (incl. split cards like "Fire // Ice") and re-import if needed.
+          Double-check spelling (incl. split cards like "Fire // Ice") and re-import if needed, or
+          <NuxtLink to="/commander" class="underline hover:text-white">go on without them</NuxtLink>.
         </div>
       </div>
     </section>
@@ -241,8 +247,7 @@ async function importCollection() {
           <h2 class="font-semibold text-neutral-100 text-lg">Build a deck</h2>
           <p class="text-xs text-neutral-400 mt-1">
             <span v-if="collection.count">
-              Pick a commander from your collection. BulkBrew auto-fills the
-              rest using EDHREC's per-commander averages.
+              Choose a commander and see which cards of its average deck you own.
             </span>
             <span v-else>
               You'll be able to start a deck once your collection is imported above.
@@ -255,7 +260,7 @@ async function importCollection() {
         to="/commander"
         class="inline-flex items-center px-4 py-2 rounded-sm font-medium text-white bg-emerald-600 hover:bg-emerald-500"
       >
-        + New deck from commander →
+        Choose a commander →
       </NuxtLink>
       <span
         v-else
@@ -263,7 +268,7 @@ async function importCollection() {
         class="inline-flex items-center px-4 py-2 rounded-sm font-medium text-neutral-400 bg-neutral-800 cursor-not-allowed select-none"
         title="Import your collection first"
       >
-        + New deck from commander →
+        Choose a commander →
       </span>
     </section>
 

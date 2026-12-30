@@ -1,24 +1,9 @@
 <script setup lang="ts">
-import { computed } from "vue";
-
-const props = defineProps<{
+defineProps<{
   show: boolean;
   commanderName: string;
   commanderScryfallId?: string;
-  stage: "recs" | "build" | "save" | "done";
 }>();
-
-const stages = [
-  { key: "recs", label: "Consulting EDHREC" },
-  { key: "build", label: "Assembling deck" },
-  { key: "save", label: "Saving session" },
-] as const;
-
-const activeIndex = computed(() => stages.findIndex((s) => s.key === props.stage));
-const progress = computed(() => {
-  if (props.stage === "done") return 100;
-  return ((activeIndex.value + 1) / stages.length) * 100;
-});
 </script>
 
 <template>
@@ -52,36 +37,12 @@ const progress = computed(() => {
           </div>
           <div class="text-xl font-bold text-white">{{ commanderName }}</div>
           <div class="text-sm text-neutral-400 h-5">
-            <span>{{ stages[activeIndex]?.label ?? "Finalising" }}</span>
+            <span>Matching your cards with EDHREC</span>
             <span class="inline-block w-6 text-left">
               <span class="animate-dot-1">.</span>
               <span class="animate-dot-2">.</span>
               <span class="animate-dot-3">.</span>
             </span>
-          </div>
-        </div>
-
-        <div class="mt-4 w-72 h-1 rounded-full bg-neutral-800 overflow-hidden">
-          <div
-            class="h-full bg-linear-to-r from-emerald-500 to-emerald-300 transition-[width] duration-500 ease-out"
-            :style="{ width: `${progress}%` }"
-          />
-        </div>
-
-        <div class="mt-3 flex gap-1">
-          <div
-            v-for="(s, i) in stages"
-            :key="s.key"
-            class="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-sm"
-            :class="
-              i < activeIndex
-                ? 'bg-emerald-900/60 text-emerald-300'
-                : i === activeIndex
-                  ? 'bg-emerald-600/80 text-white shadow-[0_0_10px_rgba(112,162,136,0.6)]'
-                  : 'bg-neutral-800 text-neutral-500'
-            "
-          >
-            {{ s.label }}
           </div>
         </div>
       </div>
